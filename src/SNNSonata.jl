@@ -21,4 +21,37 @@ using SNNModels
 using SparseArrays
 using Distributions: Dirac
 
+# ---------------------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------------------
+
+export read_circuit, SonataCircuit, NodePopulation, EdgePopulation
+export read_spikes, write_spikes, PopulationSpikes
+export validate_sonata
+
+# ---------------------------------------------------------------------------------------
+# Includes, in dependency order (types before the files that use them in fields)
+# ---------------------------------------------------------------------------------------
+
+# Low-level HDF5 helpers shared by readers and writers
+include("hdf5/attributes.jl")
+
+# Path strings and type tables (no HDF5)
+include("config/paths.jl")
+include("config/types_table.jl")
+
+# Node and edge populations
+include("nodes/node_population.jl")
+include("edges/edge_population.jl")
+
+# Spike files
+include("spikes/spike_file.jl")
+
+# Configs and node sets
+include("config/circuit_config.jl")
+include("config/node_sets.jl")
+
+# Structural validator
+include("validate/validate_sonata.jl")
+
 end

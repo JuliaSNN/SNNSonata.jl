@@ -1,0 +1,158 @@
+# Tests of SONATA spike files: write, read back, sorting enum, legacy BMTK layout.
+
+using HDF5
+using SNNSonata: _read_sorting
+
+# Class and size of the `sorting` attribute datatype of `/spikes/<pop>`.
+function sorting_datatype(path, pop)
+    h5open(path) do file
+        dtype = HDF5.datatype(attributes(file["spikes/$pop"])["sorting"])
+        try
+            return HDF5.API.h5t_get_class(dtype), Int(HDF5.API.h5t_get_size(dtype))
+        finally
+            close(dtype)
+        end
+    end
+end
+
+# Two populations with unsorted spikes and a time tie (ids 3 and 1 both at 2.0 ms).
+function example_spikes()
+    return Dict(
+        "E" => PopulationSpikes([3, 1, 0, 1, 2], [2.0, 2.0, 0.5, 1.0, 3.0]),
+        "V" => PopulationSpikes([0, 0], [4.0, 1.5]),
+    )
+end
+
+@testset "PopulationSpikes" begin
+    s = PopulationSpikes([1, 2], [0.1, 0.2])
+    @test s.sorting == :none && s.units == "ms"
+    @test_throws ArgumentError PopulationSpikes([1], [0.1, 0.2])
+    @test_throws ArgumentError PopulationSpikes([1], [0.1], :by_gid, "ms")
+    @test_throws ArgumentError PopulationSpikes([-1], [0.1])
+    @test occursin("2 spikes", sprint(show, s))
+end
+
+@testset "write and read, all sortings" begin
+    for sorting in (:none, :by_id, :by_time)
+        path = joinpath(mktempdir(), "spikes.h5")
+        @test write_spikes(path, example_spikes(); sorting) == path
+        back = read_spikes(path)
+        @test Set(keys(back)) == Set(["E", "V"])
+        E = back["E"]
+        @test E.sorting == sorting && E.units == "ms"
+
+        # Expected order: stable sort by time, or by (id, time), or as given.
+        if sorting == :by_time
+            @test E.node_ids == [0, 1, 3, 1, 2]
+            @test E.timestamps == [0.5, 1.0, 2.0, 2.0, 3.0]
+        elseif sorting == :by_id
+            @test E.node_ids == [0, 1, 1, 2, 3]
+            @test E.timestamps == [0.5, 1.0, 2.0, 3.0, 2.0]
+        else
+            @test E.node_ids == [3, 1, 0, 1, 2]
+            @test E.timestamps == [2.0, 2.0, 0.5, 1.0, 3.0]
+        end
+
+        # The sorting attribute is a one-byte HDF5 enum whose member name is the sorting.
+        class, size = sorting_datatype(path, "E")
+        @test class == HDF5.API.H5T_ENUM && size == 1
+        h5open(path) do file
+            @test _read_sorting(file["spikes/E"]) == sorting
+        end
+    end
+end
+
+@testset "file layout" begin
+    path = write_spikes(joinpath(mktempdir(), "s.h5"), example_spikes())
+    h5open(path) do file
+        @test read(attributes(file)["magic"]) == 0x0A7A
+        @test read(attributes(file)["version"]) == UInt32[0, 1]
+        @test eltype(file["spikes/E/node_ids"]) == UInt64
+        @test eltype(file["spikes/E/timestamps"]) == Float64
+        @test read(attributes(file["spikes/E/timestamps"])["units"]) == "ms"
+    end
+
+    # Filtering on one population; an absent population is an error.
+    @test collect(keys(read_spikes(path; population = "V"))) == ["V"]
+    @test_throws ArgumentError read_spikes(path; population = "X")
+end
+
+@testset "empty population" begin
+    path = write_spikes(joinpath(mktempdir(), "s.h5"),
+                        Dict("E" => PopulationSpikes(Int[], Float64[])))
+    E = read_spikes(path)["E"]
+    @test isempty(E.node_ids) && isempty(E.timestamps)
+end
+
+@testset "overwrite protection" begin
+    path = write_spikes(joinpath(mktempdir(), "s.h5"), example_spikes())
+    bytes = read(path)
+    @test_throws ArgumentError write_spikes(path, example_spikes())
+    @test read(path) == bytes
+    @test write_spikes(path, example_spikes(); overwrite = true) == path
+end
+
+@testset "invalid arguments" begin
+    dir = mktempdir()
+    @test_throws ArgumentError write_spikes(joinpath(dir, "a.h5"), example_spikes(); sorting = :by_gid)
+    @test_throws ArgumentError write_spikes(joinpath(dir, "b.h5"),
+                                            Dict("a/b" => PopulationSpikes([0], [1.0])))
+    @test_throws ArgumentError read_spikes(joinpath(dir, "absent.h5"))
+end
+
+@testset "legacy BMTK layout" begin
+    path = joinpath(mktempdir(), "legacy.h5")
+    h5open(path, "w") do file
+        group = create_group(file, "spikes")
+        group["gids"] = UInt64[0, 0, 2]
+        group["timestamps"] = [1.0, 5.0, 2.0]
+        attributes(group)["sorting"] = "by_gid"
+    end
+    s = read_spikes(path; population = "external")["external"]
+    @test s.node_ids == [0, 0, 2] && s.timestamps == [1.0, 5.0, 2.0]
+    @test s.sorting == :by_id && s.units == "ms"
+
+    # Without a population name the legacy file cannot be attributed.
+    err = try
+        read_spikes(path)
+        nothing
+    catch e
+        e
+    end
+    @test err isa ArgumentError && occursin("population", err.msg)
+end
+
+# Write one population with given units / sorting attribute, bypassing write_spikes.
+function handmade_spikes(; units = nothing, sorting = nothing, times = [0.001, 0.002])
+    path = joinpath(mktempdir(), "hand.h5")
+    h5open(path, "w") do file
+        group = create_group(file, "spikes/P")
+        group["node_ids"] = UInt64[0, 1]
+        group["timestamps"] = times
+        units === nothing || (attributes(group["timestamps"])["units"] = units)
+        sorting === nothing || (attributes(group)["sorting"] = sorting)
+    end
+    return path
+end
+
+@testset "units" begin
+    # Seconds are converted to ms with an info message.
+    s = @test_logs (:info, r"seconds") read_spikes(handmade_spikes(units = "s"))["P"]
+    @test s.timestamps ≈ [1.0, 2.0]
+
+    # Missing units: assumed ms, with a warning.
+    s = @test_logs (:warn, r"units") read_spikes(handmade_spikes())["P"]
+    @test s.timestamps == [0.001, 0.002] && s.sorting == :none
+
+    # Any other unit is refused.
+    @test_throws ArgumentError read_spikes(handmade_spikes(units = "us"))
+
+    # Non-finite times are refused.
+    @test_throws ArgumentError read_spikes(handmade_spikes(units = "ms", times = [NaN, 1.0]))
+end
+
+@testset "string sorting attribute" begin
+    @test read_spikes(handmade_spikes(units = "ms", sorting = "by_time"))["P"].sorting == :by_time
+    @test read_spikes(handmade_spikes(units = "ms", sorting = "by_gid"))["P"].sorting == :by_id
+    @test_throws ArgumentError read_spikes(handmade_spikes(units = "ms", sorting = "random"))
+end
