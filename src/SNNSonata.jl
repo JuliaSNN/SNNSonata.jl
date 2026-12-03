@@ -26,6 +26,7 @@ using Distributions: Dirac
 # ---------------------------------------------------------------------------------------
 
 export read_circuit, SonataCircuit, NodePopulation, EdgePopulation
+export build_network, SonataNetwork, PointNeuronTemplate, default_templates
 export read_spikes, write_spikes, PopulationSpikes
 export validate_sonata
 
@@ -50,6 +51,16 @@ include("spikes/spike_file.jl")
 # Configs and node sets
 include("config/circuit_config.jl")
 include("config/node_sets.jl")
+
+# Templates: SONATA model_template -> SNNModels IF
+include("templates/point_neuron.jl")
+include("templates/snn_serialization.jl")
+
+# Builder: SONATA circuit -> SNNModels model
+include("build/populations.jl")
+include("build/synapses.jl")
+include("build/inputs.jl")
+include("build/build_network.jl")
 
 # Structural validator
 include("validate/validate_sonata.jl")

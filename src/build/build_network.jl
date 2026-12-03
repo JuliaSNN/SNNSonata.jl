@@ -1,0 +1,104 @@
+# SONATA circuit -> SNNModels model: `SonataNetwork` and `build_network`.
+#
+# Inputs:  a `SonataCircuit` (or a config path) and build options.
+# Outputs: a `SonataNetwork` holding the composed SNNModels model and the map from SNN
+#          neurons back to SONATA node ids.
+#
+# The three steps live in build/populations.jl, build/synapses.jl and build/inputs.jl.
+
+# ---------------------------------------------------------------------------------------
+# Type
+# ---------------------------------------------------------------------------------------
+
+"""
+    SonataNetwork
+
+Result of [`build_network`](@ref).
+
+Fields: `model` (the SNNModels `compose` NamedTuple, run it with `sim!`); `node_map`
+(SNN population key => (SONATA population, SONATA node id of each neuron 1..N)); `dt`
+(ms, from the simulation config or 0.125); `tstop` (ms, from `run.tstop`, or `nothing`).
+"""
+struct SonataNetwork{M<:NamedTuple}
+    model::M
+    node_map::Dict{Symbol,Tuple{String,Vector{Int}}}
+    dt::Float64
+    tstop::Union{Nothing,Float64}
+end
+
+function Base.show(io::IO, net::SonataNetwork)
+    print(io, "SonataNetwork($(length(net.model.pop)) populations, $(length(net.model.syn)) ",
+          "synapses, $(length(net.model.stim)) stimuli, dt = $(net.dt) ms)")
+end
+
+# ---------------------------------------------------------------------------------------
+# Options from the simulation config
+# ---------------------------------------------------------------------------------------
+
+# `run.<key>` of the simulation config as Float64, or `nothing`.
+function _run_value(circuit, key)
+    circuit.simulation === nothing && return nothing
+    run = get(circuit.simulation, "run", nothing)
+    run isa AbstractDict || return nothing
+    value = get(run, key, nothing)
+    value isa Real || return nothing
+    return Float64(value)
+end
+
+# Initial potential: the keyword, else `conditions.v_init`, else none (SNNModels default).
+function _initial_potential(circuit, v_init)
+    v_init === nothing || return v_init
+    circuit.simulation === nothing && return nothing
+    conditions = get(circuit.simulation, "conditions", nothing)
+    conditions isa AbstractDict || return nothing
+    value = get(conditions, "v_init", nothing)
+    return value isa Real ? Float64(value) : nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Entry points
+# ---------------------------------------------------------------------------------------
+
+"""
+    build_network(circuit::SonataCircuit; templates = default_templates(), dt = nothing,
+                  default_delay = 1.0, v_init = nothing, spikes = nothing,
+                  name = "sonata") -> SonataNetwork
+    build_network(config_path; kwargs...)
+
+Build an SNNModels model from a SONATA circuit: virtual populations become `Identity`
+relays driven by their spike inputs, point-neuron populations become one `IF` population
+per node type (through `templates`, or exactly for `snn:IF` node types), edges become
+static `SpikingSynapse`s with per-synapse delays.
+
+- `dt` (ms): defaults to `run.dt` of the simulation config, else 0.125; used by the weight
+  scale of delta-synapse templates and stored in the result.
+- `default_delay` (ms): delay of foreign edges that have none (with a warning).
+- `v_init`: initial membrane potential of every simulated neuron; defaults to
+  `conditions.v_init`, else the SNNModels initialisation.
+- `spikes`: `Dict{String,PopulationSpikes}` replacing the inputs of virtual populations.
+
+# Example
+```julia
+net = build_network("circuit/simulation_config.json")
+sim!(net.model, net.tstop; dt = Float32(net.dt))
+```
+"""
+function build_network(circuit::SonataCircuit; templates::AbstractDict = default_templates(),
+                       dt::Union{Nothing,Real} = nothing, default_delay::Real = 1.0,
+                       v_init::Union{Nothing,Real} = nothing,
+                       spikes::Union{Nothing,AbstractDict} = nothing, name::AbstractString = "sonata")
+    step = Float64(something(dt, _run_value(circuit, "dt"), 0.125))
+    built = _build_populations(circuit, templates, step, _initial_potential(circuit, v_init))
+    synapses = _build_synapses(circuit, built, Float64(default_delay))
+    stimuli = _build_inputs(circuit, built, spikes)
+
+    # compose stores everything in one keyword namespace: a shared key would be lost.
+    names = [collect(keys(built.populations)); collect(keys(synapses)); collect(keys(stimuli))]
+    clashes = unique(filter(k -> count(==(k), names) > 1, names))
+    isempty(clashes) || throw(ArgumentError("component names used twice: $(join(sort!(clashes), ", "))"))
+
+    model = compose(; built.populations..., synapses..., stimuli..., name = String(name), silent = true)
+    return SonataNetwork(model, built.node_map, step, _run_value(circuit, "tstop"))
+end
+
+build_network(config_path::AbstractString; kwargs...) = build_network(read_circuit(config_path); kwargs...)

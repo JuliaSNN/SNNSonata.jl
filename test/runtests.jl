@@ -13,6 +13,11 @@ function throws_with(f, pattern)
     return err isa ArgumentError && occursin(pattern, err.msg)
 end
 
+# Run `f` without log output (Logging is not a test dependency: its logger types are in
+# Base.CoreLogging). Used where the expected logs are tested elsewhere.
+quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+quiet_build(args...; kwargs...) = quiet(() -> build_network(args...; kwargs...))
+
 # Fixture generators (write SONATA files with HDF5.jl directly).
 include("fixtures/small_circuit.jl")
 include("fixtures/pointneurons300.jl")
@@ -23,8 +28,12 @@ include("fixtures/pointneurons300.jl")
     @testset "circuit_config" include("test_circuit_config.jl")
     @testset "node_sets" include("test_node_sets.jl")
     @testset "spikes" include("test_spikes.jl")
+    @testset "templates" include("test_templates.jl")
+    @testset "serialization" include("test_serialization.jl")
+    @testset "build" include("test_build.jl")
     @testset "pointneurons300" include("test_pointneurons300.jl")
     @testset "validate" include("test_validate.jl")
+    @testset "errors" include("test_errors.jl")
     @testset "aqua" include("test_aqua.jl")
     @testset "jet" include("test_jet.jl")
 end

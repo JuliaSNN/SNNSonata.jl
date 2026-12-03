@@ -1,0 +1,212 @@
+# SONATA node populations -> SNNModels populations.
+#
+# Inputs:  a `SonataCircuit`, the template table, `dt` and the initial potential.
+# Outputs: the SNN populations (key => population), the node map (key => SONATA population
+#          and ids), and, per SONATA population, the SNN key and local index of every row
+#          (used to map edges), plus the weight scale of every SNN population.
+#
+# Virtual populations become `Identity` relays. Simulated populations become one `IF`
+# population per node type: an SNNModels `IF` has a single parameter set, while a SONATA
+# population can mix node types (key `<pop>_<node_type_id>` when there is more than one).
+
+# ---------------------------------------------------------------------------------------
+# Result of this step
+# ---------------------------------------------------------------------------------------
+
+# Everything the synapse and input steps need to know about the built populations.
+function _empty_population_build()
+    return (populations = Dict{Symbol,Any}(),
+            node_map = Dict{Symbol,Tuple{String,Vector{Int}}}(),
+            row_key = Dict{String,Vector{Symbol}}(),      # SONATA pop => SNN key of each row
+            row_local = Dict{String,Vector{Int}}(),       # SONATA pop => local index of each row
+            weight_scale = Dict{Symbol,Float64}(),        # SNN key => template weight scale
+            virtual = Set{String}())                      # names of virtual SONATA pops
+end
+
+# ---------------------------------------------------------------------------------------
+# Model types
+# ---------------------------------------------------------------------------------------
+
+const _BIOPHYSICAL_ERROR =
+    "biophysical and single_compartment nodes are not supported by SNNSonata: it builds " *
+    "point neurons only (Tripod/Multipod are reduced models, not SONATA biophysical cells)"
+
+# `:virtual` or `:point_neuron` for one node; BMTK writes `point_process` for point neurons.
+function _row_model_type(pop::NodePopulation, row::Int)
+    value = _node_attribute(pop, row, "model_type")
+    value isa String ||
+        throw(ArgumentError("node population $(pop.name): node $(pop.node_id[row]) has no model_type"))
+    value == "virtual" && return :virtual
+    value in ("point_neuron", "point_process") && return :point_neuron
+    value in ("biophysical", "single_compartment") && throw(ArgumentError(_BIOPHYSICAL_ERROR))
+    throw(ArgumentError("node population $(pop.name): model_type $value is not supported"))
+end
+
+# A population is either all virtual or all simulated.
+function _population_is_virtual(pop::NodePopulation)
+    kinds = unique(_row_model_type(pop, row) for row in eachindex(pop.node_id))
+    length(kinds) == 1 ||
+        throw(ArgumentError("node population $(pop.name) mixes virtual and simulated nodes"))
+    return only(kinds) == :virtual
+end
+
+# ---------------------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------------------
+
+"""
+    _build_populations(circuit, templates, dt, v_init) -> NamedTuple
+
+Build every node population of `circuit` (in sorted name order). See the file header.
+"""
+function _build_populations(circuit, templates::AbstractDict, dt::Float64,
+                            v_init::Union{Nothing,Real})
+    built = _empty_population_build()
+    for name in sort!(collect(keys(circuit.nodes)))
+        pop = circuit.nodes[name]
+        _check_fits_int32(length(pop.node_id), "nodes of population $name")
+        if _population_is_virtual(pop)
+            _add_virtual!(built, pop)
+        else
+            _add_simulated!(built, pop, circuit, templates, dt, v_init)
+        end
+    end
+    return built
+end
+
+# Error if `n` cannot be an SNNModels index (populations and synapses use Int32).
+function _check_fits_int32(n::Integer, what::AbstractString)
+    n <= typemax(Int32) ||
+        throw(ArgumentError("$what: $n exceeds the Int32 indices of SNNModels"))
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Virtual populations
+# ---------------------------------------------------------------------------------------
+
+function _add_virtual!(built, pop::NodePopulation)
+    key = Symbol(pop.name)
+    n = length(pop.node_id)
+    built.populations[key] = Identity(; N = n, name = pop.name)
+    _register_rows!(built, pop, key, collect(1:n))
+    built.weight_scale[key] = 1.0
+    push!(built.virtual, pop.name)
+    return built
+end
+
+# Record the SNN key and local index of `rows` (local index = rank among `rows`).
+function _register_rows!(built, pop::NodePopulation, key::Symbol, rows::Vector{Int})
+    n = length(pop.node_id)
+    row_key = get!(() -> fill(Symbol(""), n), built.row_key, pop.name)
+    row_local = get!(() -> zeros(Int, n), built.row_local, pop.name)
+    for (local_index, row) in enumerate(rows)
+        row_key[row] = key
+        row_local[row] = local_index
+    end
+    built.node_map[key] = (pop.name, pop.node_id[rows])
+    return built
+end
+
+# ---------------------------------------------------------------------------------------
+# Simulated populations: one IF per node type
+# ---------------------------------------------------------------------------------------
+
+function _add_simulated!(built, pop::NodePopulation, circuit, templates, dt, v_init)
+    type_ids = sort!(unique(pop.node_type_id))
+    for type_id in type_ids
+        rows = findall(==(type_id), pop.node_type_id)
+        key = length(type_ids) == 1 ? Symbol(pop.name) : Symbol(pop.name, "_", type_id)
+        neurons, scale = _build_node_type(pop, rows, key, circuit, templates, dt)
+        v_init === nothing || (neurons.v .= v_init)
+        built.populations[key] = neurons
+        built.weight_scale[key] = scale
+        _register_rows!(built, pop, key, rows)
+    end
+    return built
+end
+
+# The value of a string attribute shared by all `rows` (one node type).
+function _uniform_attribute(pop::NodePopulation, rows, name)
+    values = unique(_node_attribute(pop, row, name) for row in rows)
+    length(values) == 1 ||
+        throw(ArgumentError("node population $(pop.name): $name differs within node type " *
+                            "$(pop.node_type_id[first(rows)])"))
+    return only(values)
+end
+
+# Build the IF population of one node type; return it and its weight scale.
+function _build_node_type(pop, rows, key, circuit, templates, dt)
+    template_name = _uniform_attribute(pop, rows, "model_template")
+    template_name isa String ||
+        throw(ArgumentError("node population $(pop.name): node type $(pop.node_type_id[first(rows)]) " *
+                            "has no model_template"))
+    dynamics_file = _uniform_attribute(pop, rows, "dynamics_params")
+    overrides = _per_node_parameters(pop, rows)
+
+    if template_name == "snn:IF"
+        # Exact SNNModels description: per-node values would silently differ from the file.
+        isempty(overrides) ||
+            throw(ArgumentError("node population $(pop.name): per-node dynamics_params are not " *
+                                "allowed for snn:IF node types"))
+        path = _dynamics_path(circuit, dynamics_file, pop)
+        return _deserialize_if(_read_json(path), length(rows), path), 1.0
+    end
+
+    template = get(templates, template_name, nothing)
+    template === nothing && throw(ArgumentError(
+        "node population $(pop.name): unknown model_template $template_name; available: " *
+        "$(join(sort!(collect(keys(templates))), ", ")). Add a `PointNeuronTemplate` to `templates`."))
+
+    params = dynamics_file === nothing ? Dict{String,Float64}() :
+             _numeric_parameters(_dynamics_path(circuit, dynamics_file, pop))
+    merge!(params, overrides)
+    parts = _apply_template(template, template_name, params, dt, String(key))
+    neurons = IF(; N = length(rows), param = parts.param, synapse = parts.synapse,
+                 spike = parts.spike, name = String(key))
+    neurons.I .= parts.I
+    return neurons, parts.weight_scale
+end
+
+# ---------------------------------------------------------------------------------------
+# Dynamics parameters
+# ---------------------------------------------------------------------------------------
+
+# Path of a dynamics_params file in the point-neuron component directory.
+function _dynamics_path(circuit, file, pop::NodePopulation)
+    file isa String || throw(ArgumentError("node population $(pop.name): dynamics_params is missing"))
+    dir = get(circuit.components, "point_neuron_models_dir", nothing)
+    dir === nothing && throw(ArgumentError(
+        "circuit config has no components.point_neuron_models_dir (needed for $file)"))
+    path = isabspath(file) ? file : joinpath(dir, file)
+    isfile(path) || throw(ArgumentError("dynamics_params file not found: $path"))
+    return path
+end
+
+# A dynamics JSON file as name => Float64 (every value must be a number).
+function _numeric_parameters(path::AbstractString)
+    params = Dict{String,Float64}()
+    for (name, value) in _read_json(path)
+        (value isa Real && !(value isa Bool)) ||
+            throw(ArgumentError("$path: dynamics parameter $name is not a number ($(repr(value)))"))
+        params[name] = Float64(value)
+    end
+    return params
+end
+
+# Per-node HDF5 values `dynamics_params/<p>` of `rows`; each must be equal for all rows,
+# because an IF population has one parameter set.
+function _per_node_parameters(pop::NodePopulation, rows)
+    params = Dict{String,Float64}()
+    prefix = "dynamics_params/"
+    names = unique(k for g in values(pop.groups) for k in keys(g) if startswith(k, prefix))
+    for name in names
+        values = unique(_node_attribute(pop, row, name) for row in rows)
+        length(values) == 1 || throw(ArgumentError(
+            "node population $(pop.name): per-node parameter $(chopprefix(name, prefix)) varies " *
+            "within node type $(pop.node_type_id[first(rows)]): IF has one parameter set per population"))
+        value = only(values)
+        value isa Float64 && (params[chopprefix(name, prefix)] = value)
+    end
+    return params
+end
