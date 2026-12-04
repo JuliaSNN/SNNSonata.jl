@@ -86,13 +86,30 @@ end
 # ---------------------------------------------------------------------------------------
 
 function _add_virtual!(built, pop::NodePopulation)
-    key = Symbol(pop.name)
+    key = _claim_key!(built, Symbol(pop.name), pop.name, nothing)
     n = length(pop.node_id)
     built.populations[key] = Identity(; N = n, name = pop.name)
     _register_rows!(built, pop, key, collect(1:n))
     built.weight_scale[key] = 1.0
     push!(built.virtual, pop.name)
     return built
+end
+
+# Keywords of SNNModels `compose`: a component with one of these keys would be taken as
+# the keyword instead of a population or synapse.
+const _COMPOSE_KEYWORDS = (:name, :silent)
+
+# Reserve the SNN key of a SONATA population (or one node type of it). Split keys such as
+# `A_100` can coincide with a SONATA population really named `A_100`: refuse instead of
+# silently replacing one population with the other.
+function _claim_key!(built, key::Symbol, popname::AbstractString, type_id)
+    what = type_id === nothing ? "population $popname" : "population $popname, node type $type_id"
+    key in _COMPOSE_KEYWORDS && throw(ArgumentError(
+        "$what: key $key is reserved (keyword of SNNModels compose); rename the population"))
+    haskey(built.node_map, key) && throw(ArgumentError(
+        "$what: SNN key $key is already used by population $(first(built.node_map[key])); " *
+        "rename one of the populations"))
+    return key
 end
 
 # Record the SNN key and local index of `rows` (local index = rank among `rows`).
@@ -117,6 +134,7 @@ function _add_simulated!(built, pop::NodePopulation, circuit, templates, dt, v_i
     for type_id in type_ids
         rows = findall(==(type_id), pop.node_type_id)
         key = length(type_ids) == 1 ? Symbol(pop.name) : Symbol(pop.name, "_", type_id)
+        _claim_key!(built, key, pop.name, type_id)
         neurons, scale = _build_node_type(pop, rows, key, circuit, templates, dt)
         v_init === nothing || (neurons.v .= v_init)
         built.populations[key] = neurons
@@ -189,7 +207,11 @@ function _numeric_parameters(path::AbstractString)
     for (name, value) in _read_json(path)
         (value isa Real && !(value isa Bool)) ||
             throw(ArgumentError("$path: dynamics parameter $name is not a number ($(repr(value)))"))
-        params[name] = Float64(value)
+        # Checked after conversion: JSON reads 1e999 as a finite BigFloat that is Inf in Float64.
+        number = Float64(value)
+        isfinite(number) ||
+            throw(ArgumentError("$path: dynamics parameter $name is not finite in Float64 ($value)"))
+        params[name] = number
     end
     return params
 end
@@ -206,7 +228,10 @@ function _per_node_parameters(pop::NodePopulation, rows)
             "node population $(pop.name): per-node parameter $(chopprefix(name, prefix)) varies " *
             "within node type $(pop.node_type_id[first(rows)]): IF has one parameter set per population"))
         value = only(values)
-        value isa Float64 && (params[chopprefix(name, prefix)] = value)
+        value isa Float64 || continue
+        isfinite(value) || throw(ArgumentError(
+            "node population $(pop.name): per-node parameter $(chopprefix(name, prefix)) is not finite ($value)"))
+        params[chopprefix(name, prefix)] = value
     end
     return params
 end

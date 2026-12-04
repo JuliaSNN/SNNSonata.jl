@@ -150,6 +150,58 @@ end
     @test !isempty(quiet_build(sim).model.syn)
 end
 
+@testset "population keys" begin
+    # Population A with node types 100 and 101 gives keys A_100 and A_101: a SONATA
+    # population really named A_100 would be overwritten.
+    # (Extra populations get their own virtual node type 300 in the types table.)
+    extra_type(popname) = [default_node_types(); "300 $popname virtual NULL NULL e"]
+    dir = mktempdir()
+    sim = write_small_circuit(dir; node_types = extra_type("cortex_100"))
+    h5open(joinpath(dir, "network", "nodes.h5"), "r+") do f
+        write_node_population!(f, "cortex_100"; type_ids = [300])
+    end
+    @test throws_with(() -> quiet_build(sim), "SNN key cortex_100 is already used")
+
+    # Keys that are keywords of SNNModels `compose` are refused.
+    for reserved in ("name", "silent")
+        dir = mktempdir()
+        sim = write_small_circuit(dir; node_types = extra_type(reserved))
+        h5open(joinpath(dir, "network", "nodes.h5"), "r+") do f
+            write_node_population!(f, reserved; type_ids = [300])
+        end
+        @test throws_with(() -> quiet_build(sim), "reserved")
+    end
+end
+
+@testset "build options" begin
+    sim = write_small_circuit(mktempdir())
+    for dt in (0.0, -0.1, NaN, Inf)
+        @test throws_with(() -> quiet_build(sim; dt), "dt")
+    end
+    for default_delay in (-1.0, NaN, Inf)
+        @test throws_with(() -> quiet_build(sim; default_delay), "default_delay")
+    end
+    # dt from the simulation config is checked too.
+    sim = write_small_circuit(mktempdir(); extra_simulation = Dict("run" => Dict("tstop" => 10.0, "dt" => -1.0)))
+    @test throws_with(() -> quiet_build(sim), "dt")
+end
+
+@testset "non-finite parameters" begin
+    # In a dynamics file (1e999 parses as Inf).
+    dir = mktempdir()
+    sim = write_small_circuit(dir)
+    write(joinpath(dir, "components", "cell_models", "exc.json"), "{\"C_m\": 1e999, \"tau_m\": 20.0}")
+    @test throws_with(() -> quiet_build(sim), r"C_m.*finite")
+
+    # As a per-node HDF5 override.
+    dir = mktempdir()
+    sim = write_small_circuit(dir)
+    h5open(joinpath(dir, "network", "nodes.h5"), "r+") do f
+        f["nodes/cortex/0/dynamics_params/V_th"] = fill(NaN, 5)
+    end
+    @test throws_with(() -> quiet_build(sim), r"V_th.*finite")
+end
+
 @testset "autapses" begin
     edges = [(0, 0, 1.0, 1.0), (2, 2, 1.0, 1.0), (0, 2, 1.0, 1.0), (1, 3, 1.0, 1.0)]
     sim = write_small_circuit(mktempdir(); cortex_edges = edges)

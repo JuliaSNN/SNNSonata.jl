@@ -88,6 +88,11 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
                        v_init::Union{Nothing,Real} = nothing,
                        spikes::Union{Nothing,AbstractDict} = nothing, name::AbstractString = "sonata")
     step = Float64(something(dt, _run_value(circuit, "dt"), 0.125))
+    (isfinite(step) && step > 0) ||
+        throw(ArgumentError("dt must be a positive finite number of ms, got $step"))
+    (isfinite(default_delay) && default_delay >= 0) ||
+        throw(ArgumentError("default_delay must be a finite number of ms >= 0, got $default_delay"))
+
     built = _build_populations(circuit, templates, step, _initial_potential(circuit, v_init))
     synapses = _build_synapses(circuit, built, Float64(default_delay))
     stimuli = _build_inputs(circuit, built, spikes)
@@ -96,6 +101,9 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
     names = [collect(keys(built.populations)); collect(keys(synapses)); collect(keys(stimuli))]
     clashes = unique(filter(k -> count(==(k), names) > 1, names))
     isempty(clashes) || throw(ArgumentError("component names used twice: $(join(sort!(clashes), ", "))"))
+    reserved = intersect(names, _COMPOSE_KEYWORDS)
+    isempty(reserved) ||
+        throw(ArgumentError("component names reserved by SNNModels compose: $(join(reserved, ", "))"))
 
     model = compose(; built.populations..., synapses..., stimuli..., name = String(name), silent = true)
     return SonataNetwork(model, built.node_map, step, _run_value(circuit, "tstop"))
