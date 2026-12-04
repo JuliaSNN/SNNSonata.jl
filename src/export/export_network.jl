@@ -95,12 +95,17 @@ this one does not write are also left in place, unreferenced (for example the ol
 files when the new model has no synapses).
 
 # Example
-```julia
-E = SNNModels.IF(N = 10, name = "E")
-EE = SNNModels.SpikingSynapse(E, E, :ge; conn = (p = 0.2, μ = 1.0))
-model = SNNModels.compose(; E, EE, silent = true)
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+model = compose(; E, EE, silent = true)
 cfg = export_network(model, mktempdir(); duration = 100.0, dt = 0.1)
-net = build_network(cfg)
+build_network(cfg).model.syn.EE.W == model.syn.EE.W
+
+# output
+
+true
 ```
 """
 function export_network(model, dir::AbstractString; duration::Real = 1000.0, dt::Real = 0.125,

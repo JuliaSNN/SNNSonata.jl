@@ -18,6 +18,20 @@ Result of [`build_network`](@ref).
 Fields: `model` (the SNNModels `compose` NamedTuple, run it with `sim!`); `node_map`
 (SNN population key => (SONATA population, SONATA node id of each neuron 1..N)); `dt`
 (ms, from the simulation config or 0.125); `tstop` (ms, from `run.tstop`, or `nothing`).
+
+# Example
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+cfg = export_network(compose(; E, EE, silent = true), mktempdir())
+net = build_network(cfg)
+net.node_map[:E]
+
+# output
+
+("E", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+```
 """
 struct SonataNetwork{M<:NamedTuple}
     model::M
@@ -78,9 +92,18 @@ static `SpikingSynapse`s with per-synapse delays.
 - `spikes`: `Dict{String,PopulationSpikes}` replacing the inputs of virtual populations.
 
 # Example
-```julia
-net = build_network("circuit/simulation_config.json")
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+cfg = export_network(compose(; E, EE, silent = true), mktempdir())
+net = build_network(cfg)
 sim!(net.model, net.tstop; dt = Float32(net.dt))
+net
+
+# output
+
+SonataNetwork(1 populations, 1 synapses, 0 stimuli, dt = 0.125 ms)
 ```
 """
 function build_network(circuit::SonataCircuit; templates::AbstractDict = default_templates(),

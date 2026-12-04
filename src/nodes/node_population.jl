@@ -20,6 +20,19 @@ Fields: `name`; `node_id` (0-based SONATA ids, file row order); `node_type_id`,
 `node_group_id`, `node_group_index` (one per row); `groups` (group id => attribute name =>
 values; per-node dynamics parameters under `"dynamics_params/<name>"`); `types` (node type
 id => row of the node types table).
+
+# Example
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+cfg = export_network(compose(; E, EE, silent = true), mktempdir())
+read_circuit(cfg).nodes["E"]
+
+# output
+
+NodePopulation("E", 10 nodes, 1 node types)
+```
 """
 struct NodePopulation
     name::String

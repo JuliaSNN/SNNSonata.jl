@@ -21,9 +21,16 @@ file they reference). Returns one message per problem; empty means valid. Throws
 `path` does not exist.
 
 # Example
-```julia
-problems = validate_sonata("circuit/simulation_config.json")
-isempty(problems) || foreach(println, problems)
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+cfg = export_network(compose(; E, EE, silent = true), mktempdir())
+validate_sonata(cfg)
+
+# output
+
+String[]
 ```
 """
 function validate_sonata(path::AbstractString)

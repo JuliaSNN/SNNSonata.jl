@@ -23,6 +23,21 @@ Fields: `config_path` (absolute path of the config given to `read_circuit`); `co
 [`NodePopulation`](@ref) / [`EdgePopulation`](@ref)); `node_sets` (raw JSON, empty if
 none); `simulation` (raw simulation config with paths resolved, or `nothing`);
 `target_simulator` (`""` if absent).
+
+# Example
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+cfg = export_network(compose(; E, EE, silent = true), mktempdir())
+circuit = read_circuit(cfg)
+sort!(collect(keys(circuit.nodes)))
+
+# output
+
+1-element Vector{String}:
+ "E"
+```
 """
 struct SonataCircuit
     config_path::String
@@ -245,9 +260,16 @@ Paths in the configs may use `manifest` variables (`\$NAME` or `\${NAME}`) and t
 built-in `\${configdir}`, the directory of the config file that contains the path.
 
 # Example
-```julia
-circuit = read_circuit("300_pointneurons/config.json")
-circuit.nodes["internal"]
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+cfg = export_network(compose(; E, EE, silent = true), mktempdir())
+read_circuit(cfg)
+
+# output
+
+SonataCircuit(1 node populations (10 nodes), 1 edge populations (90 edges), simulation config: yes)
 ```
 """
 function read_circuit(config_path::AbstractString)

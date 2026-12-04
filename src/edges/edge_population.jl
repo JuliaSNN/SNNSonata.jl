@@ -20,6 +20,19 @@ Fields: `name`; `source`, `target` (node population names); `source_node_id`,
 `target_node_id`, `edge_type_id`, `edge_group_id`, `edge_group_index` (one per edge, file
 order); `groups` (group id => attribute name => values); `types` (edge type id => row of
 the edge types table).
+
+# Example
+```jldoctest
+using SNNModels
+E = IF(N = 10, name = "E")
+EE = SpikingSynapse(E, E, :ge; conn = (p = 1.0, μ = 1.0))
+cfg = export_network(compose(; E, EE, silent = true), mktempdir())
+read_circuit(cfg).edges["EE"]
+
+# output
+
+EdgePopulation("EE", E -> E, 90 edges)
+```
 """
 struct EdgePopulation
     name::String

@@ -84,9 +84,16 @@ population the ids belong to and is required; for a current-layout file it selec
 population (an error if absent). Times in seconds are converted to ms.
 
 # Example
-```julia
-spikes = read_spikes("output/spikes.h5")
-spikes["E"].timestamps
+```jldoctest
+path = write_spikes(joinpath(mktempdir(), "spikes.h5"),
+                    Dict("E" => PopulationSpikes([1, 0], [2.0, 0.5])))
+read_spikes(path)["E"].timestamps
+
+# output
+
+2-element Vector{Float64}:
+ 0.5
+ 2.0
 ```
 """
 function read_spikes(path::AbstractString; population::Union{Nothing,AbstractString} = nothing)
@@ -169,8 +176,13 @@ requested (`:none`, `:by_id`, `:by_time`). An existing file is replaced only wit
 `overwrite = true`.
 
 # Example
-```julia
-write_spikes("spikes.h5", Dict("E" => PopulationSpikes([0, 1], [0.5, 2.0])))
+```jldoctest
+path = joinpath(mktempdir(), "spikes.h5")
+write_spikes(path, Dict("E" => PopulationSpikes([0, 1], [0.5, 2.0]))) == path
+
+# output
+
+true
 ```
 """
 function write_spikes(path::AbstractString,
