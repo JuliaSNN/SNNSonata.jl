@@ -40,4 +40,5 @@ include("fixtures/balanced_network.jl")
     @testset "real_example" include("test_real_example.jl")
     @testset "aqua" include("test_aqua.jl")
     @testset "jet" include("test_jet.jl")
+    @testset "readme and examples" include("test_readme.jl")
 end

@@ -1,0 +1,47 @@
+# API
+
+```@meta
+CurrentModule = SNNSonata
+```
+
+```@docs
+SNNSonata
+```
+
+## Reading
+
+```@docs
+read_circuit
+SonataCircuit
+NodePopulation
+EdgePopulation
+```
+
+## Building
+
+```@docs
+build_network
+SonataNetwork
+PointNeuronTemplate
+default_templates
+```
+
+## Exporting
+
+```@docs
+export_network
+```
+
+## Spike files
+
+```@docs
+read_spikes
+write_spikes
+PopulationSpikes
+```
+
+## Validation
+
+```@docs
+validate_sonata
+```
