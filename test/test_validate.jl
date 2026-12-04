@@ -188,3 +188,74 @@ end
     end
     @test mentions(validate_sonata(path), "legacy")
 end
+
+# ---------------------------------------------------------------------------------------
+# Exported directories (Acceptance 3 on the exporter output)
+# ---------------------------------------------------------------------------------------
+
+# Export the balanced network into a fresh directory; apply `mutate(dir)` and validate.
+function mutated_export(mutate)
+    dir = mktempdir()
+    cfg = export_network(balanced_network(), dir; duration = 500.0, dt = 0.1)
+    mutate(dir)
+    return validate_sonata(cfg)
+end
+
+@testset "exported directory" begin
+    dir = mktempdir()
+    cfg = export_network(balanced_network(), dir; duration = 500.0, dt = 0.1)
+    @test validate_sonata(cfg) == String[]
+    @test validate_sonata(joinpath(dir, "circuit_config.json")) == String[]
+    @test validate_sonata(joinpath(dir, "inputs", "V_spikes.h5")) == String[]
+
+    # Corrupted copies are reported, naming the object, without throwing.
+    h5(f, dir, relative) = h5open(f, joinpath(dir, relative), "r+")
+
+    m = mutated_export(d -> h5(f -> delete_attribute(f["edges/VE/source_node_id"], "node_population"),
+                               d, "network/edges.h5"))
+    @test mentions(m, "VE", "node_population")
+
+    m = mutated_export(d -> h5(f -> delete_object(f, "edges/EE/edge_group_id"), d, "network/edges.h5"))
+    @test mentions(m, "EE", "edge_group_id")
+
+    m = mutated_export(d -> h5(d, "network/nodes.h5") do f
+        delete_attribute(f, "magic")
+        attributes(f)["magic"] = UInt32(7)
+    end)
+    @test mentions(m, "nodes.h5", "magic")
+
+    m = mutated_export(d -> h5(d, "network/edges.h5") do f
+        n = length(f["edges/II/edge_type_id"])
+        delete_object(f, "edges/II/edge_type_id")
+        f["edges/II/edge_type_id"] = fill(UInt32(999), n)
+    end)
+    @test mentions(m, "II", "edge_type_id 999")
+
+    # (Exported node groups are empty, so their indices select nothing: use an edge group.)
+    m = mutated_export(d -> h5(d, "network/edges.h5") do f
+        n = length(f["edges/EI/edge_group_index"])
+        delete_object(f, "edges/EI/edge_group_index")
+        f["edges/EI/edge_group_index"] = fill(UInt32(n), n)
+    end)
+    @test mentions(m, "EI", "out of range")
+
+    m = mutated_export(d -> h5(d, "inputs/V_spikes.h5") do f
+        times = read(f["spikes/V/timestamps"])
+        delete_object(f, "spikes/V/timestamps")
+        f["spikes/V/timestamps"] = reverse(times)
+        attributes(f["spikes/V/timestamps"])["units"] = "ms"
+    end)
+    @test mentions(m, "V_spikes.h5", "sorting")
+
+    m = mutated_export(d -> h5(f -> delete_attribute(f["spikes/V/timestamps"], "units"),
+                               d, "inputs/V_spikes.h5"))
+    @test mentions(m, "V_spikes.h5", "units")
+
+    m = mutated_export() do d
+        path = joinpath(d, "simulation_config.json")
+        config = JSON.parsefile(path)
+        delete!(config["run"], "dt")
+        write_json(path, config)
+    end
+    @test mentions(m, "run.dt")
+end
