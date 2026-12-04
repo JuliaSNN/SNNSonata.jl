@@ -38,6 +38,50 @@ using SNNSonata: _expand_manifest, _resolve_path
     @test_throws ArgumentError _expand_manifest(Dict("\$A" => 1))
 end
 
+@testset "manifest cycles and size bound" begin
+    # Self-reference that doubles at every pass: rejected as a cycle, not expanded.
+    @test throws_with(() -> _expand_manifest(Dict("\$A" => "\$A\$A")), "cyclic: A -> A")
+
+    # Plain self-reference and a two-variable cycle name the variables of the cycle.
+    @test throws_with(() -> _expand_manifest(Dict("\$A" => "x/\${A}")), "A -> A")
+    @test throws_with(() -> _expand_manifest(Dict("\$A" => "\$B/x", "\$B" => "\$A/y")),
+                      r"cyclic: (A -> B -> A|B -> A -> B)")
+
+    # A cycle reached through a non-cyclic variable is still found.
+    @test throws_with(() -> _expand_manifest(Dict("\$C" => "\$A", "\$A" => "\$B", "\$B" => "\$A")),
+                      "cyclic")
+
+    # Acyclic but exponential: each level doubles the length; the cap stops it.
+    doubling = Dict("\$V0" => repeat("x", 1024))
+    for k in 1:10
+        doubling["\$V$k"] = "\$V$(k-1)\$V$(k-1)"
+    end
+    @test throws_with(() -> _expand_manifest(doubling), "longer than")
+
+    # Long but under the cap is fine.
+    @test length(_expand_manifest(Dict("\$A" => repeat("y", 1000)))["A"]) == 1000
+end
+
+@testset "configdir built-in variable" begin
+    config_path = joinpath(mktempdir(), "sub", "circuit_config.json")
+
+    # ${configdir} and $configdir are the directory of the config file.
+    vars = SNNSonata._manifest_of(Dict("manifest" => Dict("\$NET" => "\${configdir}/net")),
+                                  config_path)
+    @test vars["NET"] == joinpath(dirname(config_path), "net")
+    @test vars["configdir"] == dirname(config_path)
+    @test _resolve_path("\$configdir/x.h5", vars, "/elsewhere") ==
+          joinpath(dirname(config_path), "x.h5")
+
+    # A relative config path is made absolute first.
+    rel = SNNSonata._manifest_of(Dict{String,Any}(), "cfg.json")
+    @test rel["configdir"] == dirname(abspath("cfg.json"))
+
+    # An explicit manifest entry wins.
+    vars = SNNSonata._manifest_of(Dict("manifest" => Dict("\$configdir" => "/mine")), config_path)
+    @test vars["configdir"] == "/mine"
+end
+
 @testset "path resolution" begin
     vars = Dict("NET" => "./network")
     base = joinpath(mktempdir(), "cfg")

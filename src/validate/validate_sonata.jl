@@ -75,7 +75,7 @@ function _validate_config!(messages, path)
         _validate_circuit_config!(messages, config, path)
     elseif isa_string("network") && isa_string("simulation")
         # BMTK top-level config: validate the two files it points to.
-        vars = _manifest_of(config)
+        vars = _manifest_of(config, path)
         circuit = _resolve_path(config["network"], vars, dirname(path))
         simulation = _resolve_path(config["simulation"], vars, dirname(path))
         _check_file_exists!(messages, path, "network", circuit) &&
@@ -94,7 +94,7 @@ end
 # Simulation config: network, run, node sets file, inputs.
 # `has_network`: the circuit was already validated through a top-level config.
 function _validate_simulation_config!(messages, config, path; has_network::Bool)
-    vars = _manifest_of(config)
+    vars = _manifest_of(config, path)
     dir = dirname(path)
 
     if !has_network
@@ -146,7 +146,7 @@ end
 
 # Circuit config: manifest, node and edge entries, and every file they reference.
 function _validate_circuit_config!(messages, config, path)
-    vars = _manifest_of(config)
+    vars = _manifest_of(config, path)
     dir = dirname(path)
     networks = get(config, "networks", nothing)
     networks isa AbstractDict || return _problem!(messages, path, "networks", "must be an object")

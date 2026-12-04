@@ -70,7 +70,17 @@ function _string_entry(dict::AbstractDict, key::AbstractString, where)
     return String(value)
 end
 
-_manifest_of(config::AbstractDict) = _expand_manifest(get(config, "manifest", Dict{String,Any}()))
+"""
+    _manifest_of(config, config_path) -> Dict{String,String}
+
+Expanded manifest of `config`, read from `config_path`. As in BMTK, the built-in variable
+`\${configdir}` (or `\$configdir`) is the directory of the config file, unless the manifest
+defines `configdir` itself.
+"""
+function _manifest_of(config::AbstractDict, config_path::AbstractString)
+    builtins = Dict("configdir" => dirname(abspath(config_path)))
+    return _expand_manifest(get(config, "manifest", Dict{String,Any}()); builtins)
+end
 
 # ---------------------------------------------------------------------------------------
 # Which config was given
@@ -91,13 +101,13 @@ function _load_configs(path::AbstractString)
         return config, path, nothing, ""
     elseif isa_string("network") && isa_string("simulation")
         # BMTK top-level config: both entries are paths relative to this file.
-        vars = _manifest_of(config)
+        vars = _manifest_of(config, path)
         circuit_path = _resolve_path(config["network"], vars, dirname(path))
         simulation_path = _resolve_path(config["simulation"], vars, dirname(path))
         return _read_circuit_config(circuit_path), circuit_path,
                _read_json(simulation_path), simulation_path
     elseif isa_string("network") && haskey(config, "run")
-        circuit_path = _resolve_path(config["network"], _manifest_of(config), dirname(path))
+        circuit_path = _resolve_path(config["network"], _manifest_of(config, path), dirname(path))
         return _read_circuit_config(circuit_path), circuit_path, config, path
     end
     throw(ArgumentError("$path is not a SONATA circuit or simulation config " *
@@ -118,7 +128,7 @@ end
 # Copy of the simulation config with its path entries made absolute. Only entries known to
 # be paths are touched, so unrelated strings containing `$` are left alone.
 function _resolve_simulation(simulation::AbstractDict, simulation_path, circuit_path)
-    vars = _manifest_of(simulation)
+    vars = _manifest_of(simulation, simulation_path)
     dir = dirname(simulation_path)
     where = simulation_path
     resolved = Dict{String,Any}(simulation)
@@ -231,6 +241,9 @@ is read) or a BMTK top-level `config.json`. Reads every node and edge population
 tables, the node sets and the simulation config; dynamics parameter files and spike files
 are read later by [`build_network`](@ref).
 
+Paths in the configs may use `manifest` variables (`\$NAME` or `\${NAME}`) and the BMTK
+built-in `\${configdir}`, the directory of the config file that contains the path.
+
 # Example
 ```julia
 circuit = read_circuit("300_pointneurons/config.json")
@@ -241,7 +254,7 @@ function read_circuit(config_path::AbstractString)
     isfile(config_path) || throw(ArgumentError("config file not found: $config_path"))
     circuit, circuit_path, simulation, simulation_path = _load_configs(config_path)
 
-    vars = _manifest_of(circuit)
+    vars = _manifest_of(circuit, circuit_path)
     dir = dirname(circuit_path)
     networks = get(circuit, "networks", nothing)
     networks isa AbstractDict ||

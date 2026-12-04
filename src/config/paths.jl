@@ -4,7 +4,8 @@
 #          same config, and the directory of that config file.
 # Outputs: a `Dict{String,String}` of expanded variables, absolute normalised paths.
 #
-# Only manifest variables are substituted: no environment variables, no `~`, no globbing.
+# Only manifest variables (and the BMTK built-in `configdir`) are substituted: no
+# environment variables, no `~`, no globbing.
 
 # ---------------------------------------------------------------------------------------
 # Variable references
@@ -13,8 +14,9 @@
 # A reference is `${NAME}` or `$NAME`; the braced form lets a name be followed by letters.
 const _VARIABLE_REFERENCE = r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)"
 
-# Bound on substitution passes: chains longer than this are treated as cycles.
-const _MAX_MANIFEST_PASSES = 32
+# Longest expanded manifest value (bytes). Acyclic chains such as `B = $A$A, C = $B$B, ...`
+# double at every level; the cap turns that memory blow-up into an error.
+const _MAX_MANIFEST_VALUE_LENGTH = 64 * 1024
 
 # Name captured by a match of `_VARIABLE_REFERENCE` (braced or bare form).
 function _reference_name(m::RegexMatch)
@@ -22,9 +24,14 @@ function _reference_name(m::RegexMatch)
     return String(braced === nothing ? something(m.captures[2]) : braced)
 end
 
+# Names referenced by a value, in order of appearance.
+_references(s::AbstractString) = String[_reference_name(m) for m in eachmatch(_VARIABLE_REFERENCE, s)]
+
 # Replace every variable reference in `s` by its value in `vars`.
 # An unknown name is an error: a silently unexpanded `$X` would become a wrong path later.
-function _substitute(s::AbstractString, vars::AbstractDict{String,String})
+# The result is checked against `max_length` while it is built, so it never grows past it.
+function _substitute(s::AbstractString, vars::AbstractDict{String,String};
+                     max_length::Int = typemax(Int))
     result = IOBuffer()
     last = 1
     for m in eachmatch(_VARIABLE_REFERENCE, s)
@@ -32,25 +39,81 @@ function _substitute(s::AbstractString, vars::AbstractDict{String,String})
         haskey(vars, name) ||
             throw(ArgumentError("undefined manifest variable \$$name in \"$s\""))
         print(result, SubString(s, last, m.offset - 1), vars[name])
+        position(result) > max_length && _too_long(s, max_length)
         last = m.offset + ncodeunits(m.match)
     end
     print(result, SubString(s, last))
+    position(result) > max_length && _too_long(s, max_length)
     return String(take!(result))
 end
 
-_has_reference(s::AbstractString) = occursin(_VARIABLE_REFERENCE, s)
+_too_long(s, max_length) =
+    throw(ArgumentError("manifest value \"$s\" expands to a string longer than " *
+                        "$max_length bytes"))
+
+# ---------------------------------------------------------------------------------------
+# Cycle detection on the reference graph
+# ---------------------------------------------------------------------------------------
+
+# Depth-first search from `name`. `state[name]` is :visiting while `name` is on the current
+# path (`stack`) and :done once all its references are known to be acyclic. Reaching a
+# :visiting name again closes a cycle, which is reported as `A -> B -> A`.
+function _visit_references!(state::Dict{String,Symbol}, stack::Vector{String},
+                            vars::AbstractDict{String,String}, name::String)
+    status = get(state, name, :new)
+    status === :done && return nothing
+    if status === :visiting
+        cycle = [stack[findfirst(==(name), stack)::Int:end]; name]
+        throw(ArgumentError("manifest variables are cyclic: $(join(cycle, " -> "))"))
+    end
+
+    state[name] = :visiting
+    push!(stack, name)
+    for ref in _references(vars[name])
+        # Undefined names are not edges; `_substitute` reports them with their context.
+        haskey(vars, ref) && _visit_references!(state, stack, vars, ref)
+    end
+    pop!(stack)
+    state[name] = :done
+    return nothing
+end
+
+function _check_acyclic(vars::AbstractDict{String,String})
+    state = Dict{String,Symbol}()
+    stack = String[]
+    # Sorted start order: the reported cycle does not depend on Dict iteration order.
+    for name in sort!(collect(keys(vars)))
+        _visit_references!(state, stack, vars, name)
+    end
+    return nothing
+end
 
 # ---------------------------------------------------------------------------------------
 # Manifest expansion
 # ---------------------------------------------------------------------------------------
 
+# Expand `name` after the variables it refers to (memoised in `expanded`). The graph is
+# known to be acyclic here, so the recursion depth is at most the number of variables.
+function _expand_variable!(expanded::Dict{String,String}, vars::AbstractDict{String,String},
+                           name::String)
+    haskey(expanded, name) && return expanded[name]
+    value = vars[name]
+    for ref in _references(value)
+        haskey(vars, ref) && _expand_variable!(expanded, vars, ref)
+    end
+    return expanded[name] = _substitute(value, expanded; max_length = _MAX_MANIFEST_VALUE_LENGTH)
+end
+
 """
-    _expand_manifest(manifest) -> Dict{String,String}
+    _expand_manifest(manifest; builtins = Dict()) -> Dict{String,String}
 
 Expand the variables of a config `manifest` (keys `"\$NAME"` or `"NAME"`) so that no value
-refers to another variable. Undefined variables and cycles are `ArgumentError`s.
+refers to another variable. `builtins` are literal values (not expanded) available to every
+value, unless the manifest defines the same name. Undefined variables, cycles (named in the
+error) and values longer than 64 KiB after expansion are `ArgumentError`s.
 """
-function _expand_manifest(manifest::AbstractDict)
+function _expand_manifest(manifest::AbstractDict;
+                          builtins::AbstractDict{String,String} = Dict{String,String}())
     vars = Dict{String,String}()
     for (key, value) in manifest
         value isa AbstractString ||
@@ -58,18 +121,17 @@ function _expand_manifest(manifest::AbstractDict)
         vars[String(lstrip(String(key), '\$'))] = String(value)
     end
 
-    # Substitute repeatedly: each pass resolves one more level of chaining.
-    # A chain that is still unresolved after the bound must loop back on itself.
-    for _ in 1:_MAX_MANIFEST_PASSES
-        any(_has_reference, values(vars)) || return vars
-        for (name, value) in vars
-            vars[name] = _substitute(value, vars)
-        end
+    # Cycles are found on the reference graph before any substitution: substituting a
+    # self-referencing value such as `$A$A` would grow without bound.
+    _check_acyclic(vars)
+
+    # Built-ins seed the result as already expanded; an explicit manifest entry wins.
+    expanded = Dict{String,String}(name => value for (name, value) in builtins
+                                   if !haskey(vars, name))
+    for name in keys(vars)
+        _expand_variable!(expanded, vars, name)
     end
-    any(_has_reference, values(vars)) &&
-        throw(ArgumentError("manifest variables are cyclic (still unresolved after " *
-                            "$_MAX_MANIFEST_PASSES substitution passes)"))
-    return vars
+    return expanded
 end
 
 # ---------------------------------------------------------------------------------------
