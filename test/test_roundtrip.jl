@@ -1,4 +1,4 @@
-# Acceptance 1 (manifesto §6.6.2): a JuliaSNN balanced network exported to SONATA,
+# Round-trip acceptance test: a JuliaSNN balanced network exported to SONATA,
 # validated, re-imported and simulated gives the same structure and the same spikes.
 
 using SNNModels
@@ -90,7 +90,7 @@ end
 end
 
 @testset "simulation: equal spike trains" begin
-    # Initial potentials are random at construction and not exported (A12): copy them.
+    # Initial potentials are random at construction and not exported (SONATA Tier 1 has no per-node state field): copy them.
     for key in keys(model.pop)
         model.pop[key] isa IF && (m2.pop[key].v .= model.pop[key].v)
     end

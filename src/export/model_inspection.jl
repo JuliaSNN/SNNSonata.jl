@@ -7,13 +7,13 @@
 #
 # Everything is checked here, before any file is written: an unsupported component is an
 # `ArgumentError` naming its key and type, so a failed export leaves the directory as it was.
-# What passes re-imports exactly through `build_network` (Tier 1, manifesto §3.7).
+# What passes re-imports exactly through `build_network` (Tier 1, see docs/src/format.md).
 
 # ---------------------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------------------
 
-# Model keys become SONATA population names, HDF5 group names and file names (A22).
+# Model keys become SONATA population names, HDF5 group names and file names, so they must match `[A-Za-z][A-Za-z0-9_]*`.
 # `\A ... \z` anchor at the true string ends: PCRE `$` also matches before a final "\n",
 # so `^...$` would accept "E\n".
 const _EXPORT_KEY = r"\A[A-Za-z][A-Za-z0-9_]*\z"
@@ -48,7 +48,7 @@ function _inspect_model(model)
     return (; populations, synapses, inputs)
 end
 
-# Keys sorted as strings (the order of node and edge type ids, A21).
+# Keys sorted as strings (the order of node and edge type ids).
 _sorted_keys(nt) = sort!([String(k) for k in keys(nt)])
 
 function _check_export_key(key::AbstractString, what::AbstractString)

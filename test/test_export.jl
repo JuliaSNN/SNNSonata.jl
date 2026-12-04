@@ -37,7 +37,7 @@ dataset_type(ds) = eltype(ds)
     @test isdir(joinpath(dir, "components", "synaptic_models"))
     @test isempty(readdir(joinpath(dir, "components", "synaptic_models")))
 
-    # Simulation config: run block, inputs and node sets of §3.7.
+    # Simulation config: run block, inputs and node sets of the layout in docs/src/format.md.
     sim = JSON.parsefile(cfg)
     @test sim["manifest"] == Dict("\$BASE_DIR" => ".")
     @test sim["network"] == "\$BASE_DIR/circuit_config.json"

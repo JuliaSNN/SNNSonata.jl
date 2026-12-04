@@ -6,7 +6,7 @@
 # Outputs: the files above; nothing is returned.
 #
 # One SONATA node population per model population, with one node type each: node type id
-# `100 + k - 1` for the k-th population in key order (BMTK numbering, A21). Neuron `i` is
+# `100 + k - 1` for the k-th population in key order (BMTK numbering). Neuron `i` is
 # SONATA node `i - 1`. Datatypes follow the BMTK files of the 300_pointneurons example.
 
 # ---------------------------------------------------------------------------------------

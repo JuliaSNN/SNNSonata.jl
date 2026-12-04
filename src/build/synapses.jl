@@ -108,7 +108,8 @@ function _edge_weights(edges::EdgePopulation)
     return weights
 end
 
-# Delays in ms, or `nothing` for SNNModels synapses exported without delays (A7).
+# Delays in ms, or `nothing` for SNNModels synapses exported without delays
+# (foreign edges without a delay get `default_delay`, with a warning).
 function _edge_delays(edges::EdgePopulation, default_delay::Float64)
     delays = _edge_float_attribute(edges, "delay")
     if delays === nothing
@@ -142,8 +143,9 @@ function _map_edge_nodes(circuit, built, popname::String, ids::Vector{Int}, edge
     return keys_out, local_out
 end
 
-# Receptor of every edge and the weights to use with it (A17: the sign picks the receptor
-# when the file does not name one, and inhibitory weights are made positive).
+# Receptor of every edge and the weights to use with it (the sign picks the receptor
+# when the file does not name one: `w >= 0` is `:glu`, `w < 0` is `:gaba`, and inhibitory
+# weights are made positive, as SNNModels expects).
 function _edge_receptors(edges::EdgePopulation, weights::Vector{Float64}, post_keys, built)
     named = _edge_string_attribute(edges, "snn_target")
     receptors = Vector{Symbol}(undef, length(weights))
@@ -252,7 +254,8 @@ function _check_stored_structure(syn, W::SparseMatrixCSC, name)
 end
 
 # Write the per-synapse delays (ms, CSC order) into the delay parameter of `syn`.
-# SNNModels has no public way to pass explicit delays (manifesto A6, O1); the field
+# SNNModels has no public per-synapse delay argument, so delays are written into
+# `syn.param.delaytime` after construction with a `Dirac` placeholder; the field
 # `delaytime::Vector{FT}` of `SpikingSynapseDelayParameter` (SNNModels 2.3.1,
 # src/connections/spiking_synapse.jl:32-36) holds one delay per synapse or one common
 # delay, and is converted to steps at the first `forward!` (:43-49).

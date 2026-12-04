@@ -1,4 +1,4 @@
-# Generator of the balanced network of the round-trip acceptance test (manifesto §6.6.2),
+# Generator of the balanced network of the round-trip acceptance test,
 # built with SNNModels directly.
 #
 #   E: 80 IF neurons, I: 20 IF neurons (default DoubleExpSynapse, Float32);

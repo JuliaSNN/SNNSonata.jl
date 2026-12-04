@@ -7,7 +7,8 @@ using Random
 using SparseArrays
 
 # Every synapse of the model as SONATA (source id, target id) => (signed weight, delay).
-# Weights on :gaba are given back their negative sign (A17).
+# Weights on :gaba are given back their negative sign
+# (the builder makes inhibitory weights positive).
 function synapse_table(net)
     table = Dict{Tuple{Int,Int},Tuple{Float64,Float64}}()
     pops = net.model.pop

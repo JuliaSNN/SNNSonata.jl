@@ -1,4 +1,4 @@
-# Failure modes of the builder (manifesto §5 rows not covered by the other test files).
+# Failure modes of the builder (those not covered by the other test files).
 
 using SNNModels
 using HDF5
@@ -263,7 +263,7 @@ end
 end
 
 # ---------------------------------------------------------------------------------------
-# Exporter (§5 rows of export_network)
+# Exporter (failure modes of export_network)
 # ---------------------------------------------------------------------------------------
 
 # A connection and a stimulus type that SNNModels compose accepts but SNNSonata cannot write.

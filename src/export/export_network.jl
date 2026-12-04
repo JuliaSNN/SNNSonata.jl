@@ -1,7 +1,7 @@
 # SNNModels model -> SONATA circuit and simulation directory: `export_network`.
 #
 # Inputs:  a `compose` NamedTuple, a directory and run options.
-# Outputs: the files of manifesto §3.7 under the directory; returns the path of the
+# Outputs: the files of the layout in docs/src/format.md under the directory; returns the path of the
 #          written `simulation_config.json`.
 #
 # Order: check the options and the model, then the directory policy, then write. Every
@@ -53,7 +53,7 @@ function _check_export_directory(dir::AbstractString, files, overwrite::Bool)
     return nothing
 end
 
-# The directory tree of §3.7; `synaptic_models` stays empty (spec component, no files in
+# The directory tree of docs/src/format.md; `synaptic_models` stays empty (spec component, no files in
 # Tier 1).
 function _make_export_directories(dir::AbstractString)
     for sub in _EXPORT_SUBDIRECTORIES

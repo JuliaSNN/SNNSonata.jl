@@ -52,6 +52,8 @@ println(net)
 
 - Tier 2 SONATA features: current-clamp and Poisson inputs, membrane and other reports,
   per-node initial state, multapses (several edges between one pair in one connection).
+- Initial membrane potentials (and other per-neuron state) are not exported: a
+  spike-identical re-simulation needs the same initial `v`.
 - Biophysical (multi-compartment) nodes; the dendritic models of SNNModels (Tripod,
   Multipod) and any population other than `IF` and `Identity` cannot be exported.
 - Plasticity: only static synapses are read and written.

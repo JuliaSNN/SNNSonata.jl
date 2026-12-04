@@ -86,7 +86,8 @@ dir/
 
 Node and edge type ids start at 100, in key order. Initial membrane potentials are not
 written; the simulation config can set a uniform `conditions.v_init`, and
-[`build_network`](@ref) has a `v_init` keyword.
+[`build_network`](@ref) has a `v_init` keyword. A spike-identical re-simulation therefore needs the same initial `v`
+as the exported model.
 
 ## Spike files
 

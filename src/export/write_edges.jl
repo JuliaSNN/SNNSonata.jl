@@ -5,7 +5,7 @@
 # Outputs: the two files; nothing is returned. Not called for a model without synapses.
 #
 # One SONATA edge population per `SpikingSynapse`, with one edge type each: edge type id
-# `100 + k - 1` for the k-th synapse in key order (A21), `model_template = snn:SpikingSynapse`
+# `100 + k - 1` for the k-th synapse in key order (BMTK numbering), `model_template = snn:SpikingSynapse`
 # and the resolved receptor in the `snn_target` column. Edges are written in the CSC order
 # of the synapse, so that the builder reassembles the same matrix and the same delay order.
 
@@ -42,8 +42,8 @@ function _csc_edges(colptr::AbstractVector{<:Integer}, rowval::AbstractVector{<:
     return sources, targets
 end
 
-# Delay of every synapse (ms, CSC order), or `nothing` for a synapse without delays (A7:
-# the builder then rebuilds it without a delay parameter). A delay common to all synapses
+# Delay of every synapse (ms, CSC order), or `nothing` for a synapse without delays (the
+# builder then rebuilds it without a delay parameter). A delay common to all synapses
 # is stored once by SNNModels and written for every edge.
 function _synapse_delays(syn)
     syn.param isa SNNModels.SpikingSynapseDelayParameter || return nothing
