@@ -21,6 +21,7 @@ quiet_build(args...; kwargs...) = quiet(() -> build_network(args...; kwargs...))
 # Fixture generators (write SONATA files with HDF5.jl directly).
 include("fixtures/small_circuit.jl")
 include("fixtures/pointneurons300.jl")
+include("fixtures/balanced_network.jl")
 
 @testset "SNNSonata.jl" begin
     @testset "types_table" include("test_types_table.jl")
@@ -32,6 +33,7 @@ include("fixtures/pointneurons300.jl")
     @testset "serialization" include("test_serialization.jl")
     @testset "build" include("test_build.jl")
     @testset "pointneurons300" include("test_pointneurons300.jl")
+    @testset "export" include("test_export.jl")
     @testset "validate" include("test_validate.jl")
     @testset "errors" include("test_errors.jl")
     @testset "aqua" include("test_aqua.jl")

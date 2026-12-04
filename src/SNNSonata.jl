@@ -7,8 +7,9 @@ Project) and turn them into, or make them from, SNNModels networks.
 Inputs: SONATA files given by path (circuit and simulation configs in JSON, node and edge
 populations in HDF5, space-separated node/edge type tables, spike files in HDF5).
 
-Outputs: Julia values (`SonataCircuit`, `PopulationSpikes`, ...) and, from the writers, files
-written only at the paths the caller gives.
+Outputs: Julia values (`SonataCircuit`, `SonataNetwork`, `PopulationSpikes`, ...) and, from
+the writers (`export_network`, `write_spikes`), files written only at the paths the caller
+gives.
 
 Units are those of SNNModels, which equal the SONATA point-neuron units: ms, mV, pA, pF, nS.
 No unit conversion is applied anywhere.
@@ -27,6 +28,7 @@ using Distributions: Dirac
 
 export read_circuit, SonataCircuit, NodePopulation, EdgePopulation
 export build_network, SonataNetwork, PointNeuronTemplate, default_templates
+export export_network
 export read_spikes, write_spikes, PopulationSpikes
 export validate_sonata
 
@@ -61,6 +63,13 @@ include("build/populations.jl")
 include("build/synapses.jl")
 include("build/inputs.jl")
 include("build/build_network.jl")
+
+# Exporter: SNNModels model -> SONATA files
+include("export/model_inspection.jl")
+include("export/write_nodes.jl")
+include("export/write_edges.jl")
+include("export/write_configs.jl")
+include("export/export_network.jl")
 
 # Structural validator
 include("validate/validate_sonata.jl")

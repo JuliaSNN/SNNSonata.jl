@@ -189,6 +189,8 @@ function write_spikes(path::AbstractString,
 
     h5open(path, "w") do file
         _write_root_attributes!(file)
+        # Always present, so that a file without populations still reads as a spike file.
+        create_group(file, "spikes")
         for name in sort!(collect(keys(spikes)))
             _write_one_population(file, name, _sort_spikes(spikes[name], sorting))
         end
@@ -211,4 +213,47 @@ function _write_one_population(file::HDF5.File, name::AbstractString, s::Populat
     attributes(_dataset(group, "timestamps", name))["units"] = "ms"
     group["node_ids"] = Vector{UInt64}(s.node_ids)
     return group
+end
+
+# ---------------------------------------------------------------------------------------
+# Spikes recorded in an SNNModels model
+# ---------------------------------------------------------------------------------------
+
+# Populations record spikes only after `SNNModels.monitor!(pop, [:fire])`.
+_has_fire_record(pop) = hasproperty(pop, :records) && haskey(pop.records, :fire)
+
+"""
+    _recorded_spikes(pop, node_ids) -> PopulationSpikes
+
+Spikes recorded in `pop` (`SNNModels.spiketimes`), neuron `i` written as SONATA node
+`node_ids[i]`, times as Float64 (exact for the Float32 record).
+"""
+function _recorded_spikes(pop, node_ids::AbstractVector{<:Integer})
+    trains = SNNModels.spiketimes(pop)
+    ids = Int[]
+    times = Float64[]
+    for (i, train) in enumerate(trains)
+        append!(ids, fill(node_ids[i], length(train)))
+        append!(times, train)
+    end
+    return PopulationSpikes(ids, times)
+end
+
+"""
+    write_spikes(path, model::NamedTuple; kwargs...) -> path
+
+Write the spikes recorded in the populations of an SNNModels `model` (those with a `:fire`
+record, see `SNNModels.monitor!`): population name = model key, node id = neuron index - 1.
+Keywords as for the `Dict` method.
+"""
+function write_spikes(path::AbstractString, model::NamedTuple; kwargs...)
+    hasproperty(model, :pop) ||
+        throw(ArgumentError("model must be an SNNModels compose NamedTuple with a pop field"))
+    spikes = Dict{String,PopulationSpikes}()
+    for key in keys(model.pop)
+        pop = model.pop[key]
+        _has_fire_record(pop) || continue
+        spikes[String(key)] = _recorded_spikes(pop, 0:Int(pop.N)-1)
+    end
+    return write_spikes(path, spikes; kwargs...)
 end

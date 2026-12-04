@@ -110,3 +110,31 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
 end
 
 build_network(config_path::AbstractString; kwargs...) = build_network(read_circuit(config_path); kwargs...)
+
+# ---------------------------------------------------------------------------------------
+# Spikes of a built network
+# ---------------------------------------------------------------------------------------
+
+"""
+    write_spikes(path, net::SonataNetwork; kwargs...) -> path
+
+Write the spikes recorded in `net.model` (populations with a `:fire` record) under their
+SONATA population names and node ids (`net.node_map`): the SNN populations a SONATA
+population was split into (one per node type) are written together. Keywords as for the
+`Dict` method.
+"""
+function write_spikes(path::AbstractString, net::SonataNetwork; kwargs...)
+    ids = Dict{String,Vector{Int}}()
+    times = Dict{String,Vector{Float64}}()
+    # Sorted keys: the merged data, hence a :none-sorted file, do not depend on Dict order.
+    for key in sort!(collect(keys(net.node_map)))
+        pop = net.model.pop[key]
+        _has_fire_record(pop) || continue
+        sonata_name, node_ids = net.node_map[key]
+        s = _recorded_spikes(pop, node_ids)
+        append!(get!(Vector{Int}, ids, sonata_name), s.node_ids)
+        append!(get!(Vector{Float64}, times, sonata_name), s.timestamps)
+    end
+    spikes = Dict(name => PopulationSpikes(ids[name], times[name]) for name in keys(ids))
+    return write_spikes(path, spikes; kwargs...)
+end

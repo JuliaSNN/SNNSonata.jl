@@ -261,3 +261,119 @@ end
     @test _check_fits_int32(typemax(Int32), "x") === nothing
     @test throws_with(() -> _check_fits_int32(Int(typemax(Int32)) + 1, "synapses of block B"), "block B")
 end
+
+# ---------------------------------------------------------------------------------------
+# Exporter (§5 rows of export_network)
+# ---------------------------------------------------------------------------------------
+
+# A connection and a stimulus type that SNNModels compose accepts but SNNSonata cannot write.
+struct OtherConnection <: SNNModels.AbstractConnection
+    name::String
+    id::String
+    targets::Dict
+end
+struct OtherStimulus <: SNNModels.AbstractStimulus
+    name::String
+    id::String
+    targets::Dict
+end
+
+# Export `model` into a fresh directory; the directory must stay empty when it fails.
+function failed_export(model, pattern)
+    dir = mktempdir()
+    ok = throws_with(() -> export_network(model, dir), pattern)
+    return ok && isempty(readdir(dir))
+end
+
+@testset "exporter: populations" begin
+    E = IF(N = 3, name = "E")
+    for (pop, type_name) in ((AdEx(N = 3), "AdEx"),
+                             (Poisson(N = 3, param = PoissonParameter(10.0)), "Poisson"))
+        model = compose(; E, X = pop, silent = true)
+        @test failed_export(model, "population X of type $type_name cannot be exported")
+        @test failed_export(model, "IF and Identity")
+    end
+
+    # Heterogeneous external current.
+    H = IF(N = 3, name = "H")
+    H.I .= [0.0f0, 1.0f0, 0.0f0]
+    @test failed_export(compose(; H, silent = true), "heterogeneous external current")
+
+    # Float16 populations (and a Float64 Identity, which would come back as Float32).
+    F = IF(N = 2, param = IFParameter(FT = Float16), synapse = DoubleExpSynapse(FT = Float16),
+           spike = PostSpike(FT = Float16), VFT = Vector{Float16}, name = "F")
+    @test failed_export(compose(; F, silent = true), "Float16")
+    V64 = Identity(N = 2, name = "V", VFT = Vector{Float64})
+    @test failed_export(compose(; V64, silent = true), "Float64")
+
+    # Keys must be plain identifiers (they become file and HDF5 group names).
+    for key in (:_E, Symbol("E-1"), Symbol("é"))
+        model = compose(; (key => IF(N = 2, name = "x"),)..., silent = true)
+        @test failed_export(model, "invalid")
+    end
+end
+
+@testset "exporter: synapses" begin
+    E = IF(N = 4, name = "E")
+    conn = (p = 0.5, μ = 1.0)
+
+    # Plasticity is not representable.
+    EE = SpikingSynapse(E, E, :ge; conn, LTPParam = STDPSymmetric())
+    @test failed_export(compose(; E, EE, silent = true), "plasticity is not representable")
+    EE = SpikingSynapse(E, E, :ge; conn, STPParam = MarkramSTPParameter())
+    @test failed_export(compose(; E, EE, silent = true), "plasticity is not representable")
+
+    # A connection that is not a SpikingSynapse is named with its type.
+    X = OtherConnection("X", "id", Dict{Symbol,Any}())
+    @test failed_export(compose(; E, X, silent = true), "OtherConnection")
+
+    # A key shared by a population and a synapse would not re-import (one namespace).
+    EE = SpikingSynapse(E, E, :ge; conn)
+    @test failed_export(compose((pop = (E = E,), syn = (E = EE,)); silent = true),
+                        "more than one kind of component")
+
+    # A synapse from a population that is not in the model.
+    outside = IF(N = 4, name = "outside")
+    OE = SpikingSynapse(outside, E, :ge; conn)
+    @test failed_export(compose(; E, OE, silent = true), "not in the model")
+end
+
+@testset "exporter: stimuli" begin
+    E = IF(N = 4, name = "E")
+    V = Identity(N = 4, name = "V")
+    param = SpikeTimeParameter(Float32[1.0, 2.0], [1, 2])
+
+    # Spike times onto a simulated population (Tier 2: direct inputs).
+    s = SpikeTimeStimulusIdentity(E, :ge; param)
+    @test failed_export(compose(; E, s, silent = true), "Identity")
+
+    # Non-identity connectivity onto an Identity.
+    s = SpikeTimeStimulus(V, :g; param, conn = (p = 1.0, μ = 2.0))
+    @test failed_export(compose(; V, s, silent = true), "identity connectivity")
+
+    # Two stimuli on one Identity.
+    a = SpikeTimeStimulusIdentity(V, :g; param, name = "a")
+    b = SpikeTimeStimulusIdentity(V, :g; param, name = "b")
+    @test failed_export(compose(; V, a, b, silent = true), "more than one")
+
+    # Other stimulus types.
+    X = OtherStimulus("X", "id", Dict{Symbol,Any}())
+    @test failed_export(compose(; V, X, silent = true), "OtherStimulus")
+
+    # Stimulus of a population outside the model.
+    W = Identity(N = 4, name = "W")
+    s = SpikeTimeStimulusIdentity(W, :g; param)
+    @test failed_export(compose(; V, s, silent = true), "not in the model")
+end
+
+@testset "exporter: options" begin
+    model = compose(; E = IF(N = 2, name = "E"), silent = true)
+    for duration in (0.0, -1.0, NaN, Inf)
+        dir = mktempdir()
+        @test throws_with(() -> export_network(model, dir; duration), "duration")
+        @test isempty(readdir(dir))
+    end
+    for dt in (0.0, -0.1, NaN, Inf)
+        @test throws_with(() -> export_network(model, mktempdir(); dt), "dt")
+    end
+end
