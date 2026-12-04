@@ -149,3 +149,34 @@ function _resolve_path(value::AbstractString, vars::AbstractDict{String,String},
     path = _substitute(value, vars)
     return isabspath(path) ? normpath(path) : normpath(joinpath(basedir, path))
 end
+
+# ---------------------------------------------------------------------------------------
+# Files named in the types tables
+# ---------------------------------------------------------------------------------------
+
+"""
+    _component_file(dir, file, what) -> String
+
+Absolute path of `file`, a name read from a types table (e.g. `dynamics_params`), inside
+the component directory `dir`. The tables are untrusted input: absolute names, NUL bytes
+and names that leave `dir` after normalisation (`../x.json`) are `ArgumentError`s, so a
+circuit cannot make the builder read arbitrary files. Symbolic links are not resolved.
+`what` names the object in error messages.
+"""
+function _component_file(dir::AbstractString, file::AbstractString, what::AbstractString)
+    (isempty(file) || occursin('\0', file)) &&
+        throw(ArgumentError("$what: invalid file name $(repr(file))"))
+    isabspath(file) &&
+        throw(ArgumentError("$what: file name $(repr(file)) must be relative to the component directory $dir"))
+
+    # Compare normalised paths, with a trailing separator on the directory so that a
+    # sibling such as `<dir>_other/x.json` is not taken for a file inside `<dir>`.
+    root = normpath(abspath(dir))
+    root_prefix = endswith(root, Base.Filesystem.path_separator) ? root :
+                  root * Base.Filesystem.path_separator
+    # `.` normalises to the directory itself (with a trailing separator): not a file inside.
+    path = normpath(joinpath(root, file))
+    (startswith(path, root_prefix) && path != root_prefix) ||
+        throw(ArgumentError("$what: file name $(repr(file)) leaves the component directory $dir"))
+    return path
+end

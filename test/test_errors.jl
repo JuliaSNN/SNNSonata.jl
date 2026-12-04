@@ -105,6 +105,51 @@ end
     @test_logs (:warn, r"tau_plus") match_mode = :any build_network(sim)
 end
 
+@testset "component file names" begin
+    # Names in the types tables must stay inside their component directory. The target
+    # file exists, so only the containment check can reject it.
+    dir = mktempdir()
+    secret = write_json(joinpath(dir, "secret.json"), SMALL_EXC_PARAMS)
+    for name in ("../../secret.json", secret)
+        sim = write_small_circuit(dir; node_types = [
+            "node_type_id population model_type model_template dynamics_params ei",
+            "100 cortex point_neuron nest:iaf_psc_exp $name e",
+            "101 cortex point_neuron nest:iaf_psc_exp inh.json i", INPUT_TYPE_ROW])
+        @test throws_with(() -> quiet_build(sim), "component directory")
+    end
+
+    # Same rule for synaptic dynamics files.
+    for name in ("../../secret.json", secret)
+        types = ["edge_type_id population model_template dynamics_params",
+                 "1 cortex_to_cortex static_synapse $name", "2 input_to_cortex static_synapse NULL"]
+        sim = write_small_circuit(dir; edge_types = types)
+        @test throws_with(() -> quiet_build(sim), "component directory")
+    end
+
+    # A name that goes up and comes back into the directory is accepted.
+    sim = write_small_circuit(dir; node_types = [
+        "node_type_id population model_type model_template dynamics_params ei",
+        "100 cortex point_neuron nest:iaf_psc_exp ../cell_models/exc.json e",
+        "101 cortex point_neuron nest:iaf_psc_exp inh.json i", INPUT_TYPE_ROW])
+    @test quiet_build(sim).model.pop.cortex_100 isa SNNModels.IF
+
+    # Helper: NUL bytes and empty names are rejected.
+    @test throws_with(() -> SNNSonata._component_file(dir, "a\0b.json", "x"), "invalid file name")
+    @test throws_with(() -> SNNSonata._component_file(dir, "", "x"), "invalid file name")
+    @test throws_with(() -> SNNSonata._component_file(dir, ".", "x"), "component directory")
+
+    # A referenced synaptic dynamics file needs components.synaptic_models_dir.
+    types = ["edge_type_id population model_template dynamics_params",
+             "1 cortex_to_cortex static_synapse stdp.json", "2 input_to_cortex static_synapse NULL"]
+    no_synaptic_dir = Dict("components" => Dict("point_neuron_models_dir" => "\$COMPONENT_DIR/cell_models"))
+    sim = write_small_circuit(mktempdir(); edge_types = types, extra_circuit = no_synaptic_dir)
+    @test throws_with(() -> quiet_build(sim), "synaptic_models_dir")
+
+    # Not needed when no edge type references a dynamics file.
+    sim = write_small_circuit(mktempdir(); extra_circuit = no_synaptic_dir)
+    @test !isempty(quiet_build(sim).model.syn)
+end
+
 @testset "autapses" begin
     edges = [(0, 0, 1.0, 1.0), (2, 2, 1.0, 1.0), (0, 2, 1.0, 1.0), (1, 3, 1.0, 1.0)]
     sim = write_small_circuit(mktempdir(); cortex_edges = edges)

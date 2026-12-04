@@ -85,8 +85,11 @@ function _warn_synaptic_dynamics(circuit, edges::EdgePopulation)
     for type_id in sort!(unique(edges.edge_type_id))
         file = _edge_type_value(edges, type_id, "dynamics_params")
         file === nothing && continue
-        dir = get(circuit.components, "synaptic_models_dir", "")
-        path = isabspath(file) ? file : joinpath(dir, file)
+        # No fallback directory: a missing entry would resolve the name against the CWD.
+        dir = get(circuit.components, "synaptic_models_dir", nothing)
+        dir === nothing && throw(ArgumentError(
+            "circuit config has no components.synaptic_models_dir (needed for $file)"))
+        path = _component_file(dir, file, "edge population $(edges.name): dynamics_params")
         isfile(path) || throw(ArgumentError("synaptic dynamics_params file not found: $path"))
         params = _read_json(path)
         isempty(params) ||

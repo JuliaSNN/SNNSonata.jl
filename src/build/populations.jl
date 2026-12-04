@@ -178,7 +178,7 @@ function _dynamics_path(circuit, file, pop::NodePopulation)
     dir = get(circuit.components, "point_neuron_models_dir", nothing)
     dir === nothing && throw(ArgumentError(
         "circuit config has no components.point_neuron_models_dir (needed for $file)"))
-    path = isabspath(file) ? file : joinpath(dir, file)
+    path = _component_file(dir, file, "node population $(pop.name): dynamics_params")
     isfile(path) || throw(ArgumentError("dynamics_params file not found: $path"))
     return path
 end
