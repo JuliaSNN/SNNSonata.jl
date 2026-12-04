@@ -163,8 +163,8 @@ function _apply_template(template::PointNeuronTemplate, template_name::AbstractS
     spike = PostSpike(; components[:spike]...)
     current = get(components[:current], :I, 0.0)
 
-    @info "population $popname: template $template_name approximates $template_name by " *
-          "SNNModels IF (no numerical equivalence)"
+    @info "population $popname: maps $template_name onto SNNModels IF (an approximation of " *
+          "the source model, no numerical equivalence)"
     return (param = param, synapse = synapse, spike = spike, I = current,
             weight_scale = Float64(template.weight_scale(param, dt)))
 end

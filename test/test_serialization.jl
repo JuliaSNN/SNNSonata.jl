@@ -64,6 +64,11 @@ end
     @test throws_with(() -> _deserialize_if(d, 2, "f.json"), "Unknown")
     d = good(); d["snnsonata_schema"] = 2
     @test throws_with(() -> _deserialize_if(d, 2, "f.json"), "schema")
+    # `true == 1` and `1.0 == 1` in Julia: only the integer 1 is accepted.
+    for not_integer in (true, 1.0, "1")
+        d = good(); d["snnsonata_schema"] = not_integer
+        @test throws_with(() -> _deserialize_if(d, 2, "f.json"), "schema")
+    end
     d = good(); d["float_type"] = "Float16"
     @test throws_with(() -> _deserialize_if(d, 2, "f.json"), "Float16")
     d = good(); d["param"]["C"] = "big"

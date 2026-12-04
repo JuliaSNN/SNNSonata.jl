@@ -50,6 +50,8 @@ function _guard!(check, messages, file)
     try
         check()
     catch err
+        # A user interrupt (Ctrl-C) must stop the validation, not become a message.
+        err isa InterruptException && rethrow()
         text = err isa ArgumentError ? err.msg : sprint(showerror, err)
         push!(messages, "$file: $text")
     end

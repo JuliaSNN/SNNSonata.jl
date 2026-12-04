@@ -179,7 +179,11 @@ function write_spikes(path::AbstractString,
     # Check everything before touching the file system.
     sorting in _SORTINGS ||
         throw(ArgumentError("sorting must be one of $_SORTINGS, got :$sorting"))
-    foreach(_check_population_name, keys(spikes))
+    foreach(_check_spike_population_name, keys(spikes))
+    for (name, s) in spikes
+        all(isfinite, s.timestamps) ||
+            throw(ArgumentError("spike population $name: non-finite timestamps"))
+    end
     ispath(path) && !overwrite &&
         throw(ArgumentError("$path exists: pass overwrite = true to replace it"))
 
@@ -190,6 +194,14 @@ function write_spikes(path::AbstractString,
         end
     end
     return path
+end
+
+# A `/spikes/gids` group would make the file read back as the legacy BMTK layout.
+function _check_spike_population_name(name::AbstractString)
+    _check_population_name(name)
+    name == "gids" &&
+        throw(ArgumentError("spike population name \"gids\" is reserved by the legacy BMTK layout"))
+    return name
 end
 
 function _write_one_population(file::HDF5.File, name::AbstractString, s::PopulationSpikes)

@@ -23,7 +23,7 @@ end
 
 @testset "nest:iaf_psc_exp and iaf_psc_alpha" begin
     for key in ("nest:iaf_psc_exp", "nest:iaf_psc_alpha")
-        r = @test_logs (:info, r"no numerical equivalence") apply(key, NEST_PARAMS)
+        r = @test_logs (:info, Regex("maps $key onto SNNModels IF.*no numerical equivalence")) apply(key, NEST_PARAMS)
         @test r.param.C ≈ 200 && r.param.τm ≈ 20 && r.param.El == -65
         @test r.param.Vt == -50 && r.param.Vr == -60
         @test r.synapse isa CurrentSynapse && r.synapse.τe == 4 && r.synapse.τi == 6

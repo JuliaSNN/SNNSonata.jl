@@ -125,7 +125,9 @@ extra key, non-numeric value, unknown type or schema version other than 1 is an
 """
 function _deserialize_if(d::AbstractDict, N::Integer, where::AbstractString)
     _check_exact_keys(d, _SNN_TOP_KEYS, where)
-    d["snnsonata_schema"] == _SNN_SCHEMA_VERSION ||
+    # `true == 1` and `1.0 == 1` in Julia: require an integer that is not a Bool.
+    schema = d["snnsonata_schema"]
+    (schema isa Integer && !(schema isa Bool) && schema == _SNN_SCHEMA_VERSION) ||
         throw(ArgumentError("$where: snnsonata_schema $(repr(d["snnsonata_schema"])) is not supported (expected 1)"))
     d["model"] == "IF" || throw(ArgumentError("$where: model $(repr(d["model"])) is not supported (expected IF)"))
     d["name"] isa AbstractString || throw(ArgumentError("$where: name must be a string"))

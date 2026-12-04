@@ -31,6 +31,14 @@ mentions(messages, words...) = any(m -> all(w -> occursin(w, m), words), message
     @test validate_sonata(path) == String[]
 end
 
+@testset "interrupts are not turned into messages" begin
+    messages = String[]
+    @test_throws InterruptException SNNSonata._guard!(() -> throw(InterruptException()), messages, "f")
+    @test isempty(messages)
+    SNNSonata._guard!(() -> error("boom"), messages, "f")
+    @test messages == ["f: boom"]
+end
+
 @testset "missing path" begin
     @test_throws ArgumentError validate_sonata(joinpath(mktempdir(), "absent.json"))
 end

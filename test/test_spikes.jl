@@ -98,6 +98,17 @@ end
     @test_throws ArgumentError write_spikes(joinpath(dir, "b.h5"),
                                             Dict("a/b" => PopulationSpikes([0], [1.0])))
     @test_throws ArgumentError read_spikes(joinpath(dir, "absent.h5"))
+
+    # `gids` would make the file read back as the legacy BMTK layout.
+    @test throws_with(() -> write_spikes(joinpath(dir, "c.h5"), Dict("gids" => PopulationSpikes([0], [1.0]))),
+                      "gids")
+    # Non-finite times are refused before the file is created.
+    for bad in (NaN, Inf, -Inf)
+        path = joinpath(dir, "d.h5")
+        @test throws_with(() -> write_spikes(path, Dict("E" => PopulationSpikes([0, 1], [1.0, bad]))),
+                          "non-finite")
+        @test !ispath(path)
+    end
 end
 
 @testset "legacy BMTK layout" begin
