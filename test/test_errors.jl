@@ -307,10 +307,15 @@ end
     @test failed_export(compose(; V64, silent = true), "Float64")
 
     # Keys must be plain identifiers (they become file and HDF5 group names).
-    for key in (:_E, Symbol("E-1"), Symbol("é"))
+    for key in (:_E, Symbol("E-1"), Symbol("é"), Symbol("E\n"), Symbol("E\r\n"))
         model = compose(; (key => IF(N = 2, name = "x"),)..., silent = true)
         @test failed_export(model, "invalid")
     end
+
+    # Keys that differ only in case would collide as file names on case-insensitive
+    # file systems (macOS, Windows).
+    model = compose(; E = IF(N = 2, name = "E"), e = IF(N = 2, name = "e"), silent = true)
+    @test failed_export(model, "differ only in case")
 end
 
 @testset "exporter: synapses" begin
@@ -331,6 +336,15 @@ end
     EE = SpikingSynapse(E, E, :ge; conn)
     @test failed_export(compose((pop = (E = E,), syn = (E = EE,)); silent = true),
                         "more than one kind of component")
+
+    # A receptor name with a trailing newline cannot be written to the snn_target column.
+    EE = SpikingSynapse(E, E, :ge; conn)
+    EE.targets[:sym] = Symbol("ge\n")
+    @test failed_export(compose(; E, EE, silent = true), "receptor")
+
+    # An empty synapse has no edge to write (and no syn_weight to read back).
+    E0 = SpikingSynapse(E, E, :ge; conn = (p = 0.0, μ = 1.0))
+    @test failed_export(compose(; E, E0, silent = true), "synapse E0 has no connections")
 
     # A synapse from a population that is not in the model.
     outside = IF(N = 4, name = "outside")
@@ -364,6 +378,22 @@ end
     W = Identity(N = 4, name = "W")
     s = SpikeTimeStimulusIdentity(W, :g; param)
     @test failed_export(compose(; V, s, silent = true), "not in the model")
+end
+
+@testset "exporter: directory checks precede every write" begin
+    model = compose(; E = IF(N = 2, name = "E"), silent = true)
+
+    # A file where a subdirectory must go: refused before anything is written.
+    dir = mktempdir()
+    touch(joinpath(dir, "inputs"))
+    @test throws_with(() -> export_network(model, dir), "not a directory")
+    @test readdir(dir) == ["inputs"]
+
+    # A dangling symbolic link counts as an existing output file.
+    dir = mktempdir()
+    symlink(joinpath(dir, "nowhere"), joinpath(dir, "circuit_config.json"))
+    @test throws_with(() -> export_network(model, dir), "circuit_config.json")
+    @test readdir(dir) == ["circuit_config.json"]
 end
 
 @testset "exporter: options" begin

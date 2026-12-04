@@ -162,6 +162,16 @@ end
     @test throws_with(() -> quiet_build(write_small_circuit(mktempdir(); edge_types = bad)), "snn_target")
 end
 
+@testset "snn_target with a trailing newline" begin
+    # PCRE `$` also matches before a final "\n": the check must anchor at the string end.
+    sim = write_small_circuit(mktempdir())
+    h5open(joinpath(dirname(sim), "network", "edges.h5"), "r+") do file
+        group = file["edges/cortex_to_cortex/0"]
+        group["snn_target"] = fill("glu\n", length(SMALL_CORTEX_EDGES))
+    end
+    @test throws_with(() -> quiet_build(sim), "invalid snn_target")
+end
+
 @testset "non-contiguous node ids" begin
     sim = write_small_circuit(mktempdir(); cortex_node_ids = [10, 20, 30, 40, 50],
                               cortex_edges = [(20, 10, 1.0, 1.0), (10, 50, 2.0, 2.0)],

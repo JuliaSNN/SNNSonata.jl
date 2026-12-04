@@ -107,6 +107,8 @@ end
     # Not vacuous: the excitatory population fires.
     global e_spikes = sum(length, SNNModels.spiketimes(model.pop.E))
     @test e_spikes > 0
+    @test sum(length, SNNModels.spiketimes(model.pop.I)) > 0
+    @test sum(length, SNNModels.spiketimes(model.pop.V)) > 0
 end
 
 @testset "recorded spikes written and read back" begin

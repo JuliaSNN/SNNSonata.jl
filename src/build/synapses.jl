@@ -16,7 +16,8 @@
 const _STATIC_EDGE_TEMPLATES = ("snn:SpikingSynapse", "static_synapse", "nest:static_synapse")
 
 # Receptor names written by users in the `snn_target` column become Symbols: keep them plain.
-const _RECEPTOR_NAME = r"^[A-Za-z0-9_]+$"
+# `\A ... \z` anchor at the true string ends (PCRE `$` also matches before a final "\n").
+const _RECEPTOR_NAME = r"\A[A-Za-z0-9_]+\z"
 
 # ---------------------------------------------------------------------------------------
 # Entry point

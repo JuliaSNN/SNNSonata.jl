@@ -14,10 +14,12 @@
 # ---------------------------------------------------------------------------------------
 
 # Model keys become SONATA population names, HDF5 group names and file names (A22).
-const _EXPORT_KEY = r"^[A-Za-z][A-Za-z0-9_]*$"
+# `\A ... \z` anchor at the true string ends: PCRE `$` also matches before a final "\n",
+# so `^...$` would accept "E\n".
+const _EXPORT_KEY = r"\A[A-Za-z][A-Za-z0-9_]*\z"
 
 # Receptor names written to the `snn_target` column; the builder accepts the same set.
-const _EXPORT_RECEPTOR = r"^[A-Za-z0-9_]+$"
+const _EXPORT_RECEPTOR = r"\A[A-Za-z0-9_]+\z"
 
 # ---------------------------------------------------------------------------------------
 # Entry point
@@ -42,6 +44,7 @@ function _inspect_model(model)
     inputs = _inspect_inputs(model.stim, key_of_id, Dict(populations))
 
     _check_distinct_keys(populations, synapses, inputs)
+    _check_case_distinct_population_keys(populations)
     return (; populations, synapses, inputs)
 end
 
@@ -51,7 +54,7 @@ _sorted_keys(nt) = sort!([String(k) for k in keys(nt)])
 function _check_export_key(key::AbstractString, what::AbstractString)
     occursin(_EXPORT_KEY, key) || throw(ArgumentError(
         "$what key $(repr(key)) is invalid for export: keys must match " *
-        "^[A-Za-z][A-Za-z0-9_]*\$ (they become SONATA population and file names)"))
+        "[A-Za-z][A-Za-z0-9_]* (they become SONATA population and file names)"))
     return key
 end
 
@@ -63,6 +66,20 @@ function _check_distinct_keys(populations, synapses, inputs)
     isempty(shared) || throw(ArgumentError(
         "keys used by more than one kind of component (population, synapse, stimulus): " *
         "$(join(shared, ", ")); they would not re-import as distinct components"))
+    return nothing
+end
+
+# Population keys become file names (`<key>.json`, `<key>_spikes.h5`): on a
+# case-insensitive file system (macOS, Windows) "E" and "e" would overwrite each other.
+function _check_case_distinct_population_keys(populations)
+    groups = Dict{String,Vector{String}}()
+    for (key, _) in populations
+        push!(get!(groups, lowercase(key), String[]), key)
+    end
+    clashes = sort!([join(names, "/") for names in values(groups) if length(names) > 1])
+    isempty(clashes) || throw(ArgumentError(
+        "population keys that differ only in case cannot be exported ($(join(clashes, ", "))): " *
+        "their file names would collide on case-insensitive file systems"))
     return nothing
 end
 
@@ -135,6 +152,11 @@ function _check_synapse_storage(syn, key)
     nsyn = length(syn.W)
     (length(syn.I) == nsyn && last(syn.colptr) == nsyn + 1) ||
         throw(ArgumentError("synapse $key: inconsistent CSC arrays"))
+
+    # An edge population without edges has no `syn_weight` dataset to read back, so an
+    # empty connection would export but not re-import.
+    nsyn > 0 || throw(ArgumentError(
+        "synapse $key has no connections and cannot be exported: remove it from the model"))
 
     receptor = string(syn.targets[:sym])
     occursin(_EXPORT_RECEPTOR, receptor) ||

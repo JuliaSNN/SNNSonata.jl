@@ -29,12 +29,24 @@ function _export_files(plan)
     return files
 end
 
-# Refuse a non-directory path, and existing output files unless `overwrite`.
+# Subdirectories of the export tree, created by `_make_export_directories`.
+const _EXPORT_SUBDIRECTORIES = ("network", "components",
+                                joinpath("components", "point_neuron_models"),
+                                joinpath("components", "synaptic_models"), "inputs")
+
+# A path counts as existing even when it is a dangling symbolic link (`ispath` follows the
+# link and says false, but writing through it would create the link target).
+_exists(path::AbstractString) = ispath(path) || islink(path)
+
+# Refuse a non-directory at `dir` or at any subdirectory of the tree, and existing output
+# files unless `overwrite`. Runs before `mkpath`, so a refusal changes nothing.
 function _check_export_directory(dir::AbstractString, files, overwrite::Bool)
-    ispath(dir) && !isdir(dir) &&
-        throw(ArgumentError("export directory $dir exists and is not a directory"))
+    for path in (dir, (joinpath(dir, sub) for sub in _EXPORT_SUBDIRECTORIES)...)
+        _exists(path) && !isdir(path) &&
+            throw(ArgumentError("export path $path exists and is not a directory"))
+    end
     overwrite && return nothing
-    existing = filter(f -> ispath(joinpath(dir, f)), files)
+    existing = filter(f -> _exists(joinpath(dir, f)), files)
     isempty(existing) || throw(ArgumentError(
         "$dir already contains $(join(existing, ", ")): pass overwrite = true to replace " *
         "the exported files"))
@@ -44,8 +56,7 @@ end
 # The directory tree of §3.7; `synaptic_models` stays empty (spec component, no files in
 # Tier 1).
 function _make_export_directories(dir::AbstractString)
-    for sub in ("network", joinpath("components", "point_neuron_models"),
-                joinpath("components", "synaptic_models"), "inputs")
+    for sub in _EXPORT_SUBDIRECTORIES
         mkpath(joinpath(dir, sub))
     end
     return nothing
@@ -79,7 +90,9 @@ static `SpikingSynapse`s and stimuli are `SpikeTimeStimulusIdentity` inputs of `
 populations (at most one each); anything else is an `ArgumentError`. Initial membrane
 potentials are not written. `duration` and `dt` (ms) go to `run.tstop` and `run.dt`.
 `dir` is created if needed; existing output files are replaced only with
-`overwrite = true`, other files in `dir` are left alone.
+`overwrite = true`, other files in `dir` are left alone. Files of an earlier export that
+this one does not write are also left in place, unreferenced (for example the old edge
+files when the new model has no synapses).
 
 # Example
 ```julia
