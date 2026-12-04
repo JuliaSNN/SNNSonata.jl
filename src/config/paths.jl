@@ -18,6 +18,16 @@ const _VARIABLE_REFERENCE = r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z
 # double at every level; the cap turns that memory blow-up into an error.
 const _MAX_MANIFEST_VALUE_LENGTH = 64 * 1024
 
+# Longest total expanded length of all manifest values (bytes). Each value is under the cap
+# above, but thousands of them could still exhaust memory.
+const _MAX_MANIFEST_TOTAL_LENGTH = 16 * 1024 * 1024
+
+# Most variables in one manifest. Cycle detection and expansion are depth-first, with a
+# recursion depth up to the length of the longest reference chain: bounding the count
+# bounds the depth, so a crafted chain cannot overflow the stack. Real manifests have a
+# handful of variables.
+const _MAX_MANIFEST_VARIABLES = 10_000
+
 # Name captured by a match of `_VARIABLE_REFERENCE` (braced or bare form).
 function _reference_name(m::RegexMatch)
     braced = m.captures[1]
@@ -110,10 +120,14 @@ end
 Expand the variables of a config `manifest` (keys `"\$NAME"` or `"NAME"`) so that no value
 refers to another variable. `builtins` are literal values (not expanded) available to every
 value, unless the manifest defines the same name. Undefined variables, cycles (named in the
-error) and values longer than 64 KiB after expansion are `ArgumentError`s.
+error), more than 10000 variables, values longer than 64 KiB after expansion and more than
+16 MiB of expanded values in total are `ArgumentError`s.
 """
 function _expand_manifest(manifest::AbstractDict;
                           builtins::AbstractDict{String,String} = Dict{String,String}())
+    length(manifest) <= _MAX_MANIFEST_VARIABLES ||
+        throw(ArgumentError("a manifest may define at most $_MAX_MANIFEST_VARIABLES " *
+                            "manifest variables, got $(length(manifest))"))
     vars = Dict{String,String}()
     for (key, value) in manifest
         value isa AbstractString ||
@@ -128,8 +142,15 @@ function _expand_manifest(manifest::AbstractDict;
     # Built-ins seed the result as already expanded; an explicit manifest entry wins.
     expanded = Dict{String,String}(name => value for (name, value) in builtins
                                    if !haskey(vars, name))
+    total = 0
     for name in keys(vars)
-        _expand_variable!(expanded, vars, name)
+        # `_expand_variable!` memoises: each variable is counted once, when first expanded.
+        before = length(expanded)
+        value = _expand_variable!(expanded, vars, name)
+        length(expanded) > before && (total += ncodeunits(value))
+        total > _MAX_MANIFEST_TOTAL_LENGTH &&
+            throw(ArgumentError("manifest values expand to more than " *
+                                "$_MAX_MANIFEST_TOTAL_LENGTH bytes in total"))
     end
     return expanded
 end
@@ -174,7 +195,9 @@ function _component_file(dir::AbstractString, file::AbstractString, what::Abstra
     root = normpath(abspath(dir))
     root_prefix = endswith(root, Base.Filesystem.path_separator) ? root :
                   root * Base.Filesystem.path_separator
-    # `.` normalises to the directory itself (with a trailing separator): not a file inside.
+    # `.`, `./` and `x/..` normalise to the directory itself (`normpath("/d/.") == "/d"`,
+    # without the trailing separator): neither it nor anything outside `root_prefix` is a
+    # file inside the directory.
     path = normpath(joinpath(root, file))
     (startswith(path, root_prefix) && path != root_prefix) ||
         throw(ArgumentError("$what: file name $(repr(file)) leaves the component directory $dir"))

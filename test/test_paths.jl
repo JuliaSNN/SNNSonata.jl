@@ -60,6 +60,33 @@ end
 
     # Long but under the cap is fine.
     @test length(_expand_manifest(Dict("\$A" => repeat("y", 1000)))["A"]) == 1000
+
+    # Many values, each under the per-value cap, can still add up to a lot of memory:
+    # the total expanded length is capped too (300 copies of 60 kB > 16 MiB).
+    many = Dict("\$V0" => repeat("z", 60_000))
+    for k in 1:300
+        many["\$V$k"] = "\$V0"
+    end
+    @test throws_with(() -> _expand_manifest(many), "in total")
+end
+
+@testset "manifest variable count bound" begin
+    # A chain V1 -> V0, V2 -> V1, ... is expanded depth-first: its length is bounded so that
+    # the recursion cannot overflow the stack. A chain of the maximal length works.
+    limit = SNNSonata._MAX_MANIFEST_VARIABLES
+    function chain(n)
+        vars = Dict("\$V0" => "x")
+        for k in 1:n-1
+            vars["\$V$k"] = "\$V$(k-1)"
+        end
+        return vars
+    end
+    @test _expand_manifest(chain(limit))["V$(limit-1)"] == "x"
+
+    # One variable more is an error, before any expansion (a 50000-variable chain used to
+    # overflow the stack).
+    @test throws_with(() -> _expand_manifest(chain(limit + 1)), "manifest variables")
+    @test throws_with(() -> _expand_manifest(chain(50_000)), "at most $limit")
 end
 
 @testset "configdir built-in variable" begin

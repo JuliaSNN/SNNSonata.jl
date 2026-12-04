@@ -133,6 +133,13 @@ end
         "101 cortex point_neuron nest:iaf_psc_exp inh.json i", INPUT_TYPE_ROW])
     @test quiet_build(sim).model.pop.cortex_100 isa SNNModels.IF
 
+    # Helper: a sibling directory sharing the prefix, the directory itself (`./`) and a
+    # name that normalises back to the directory (`x/..`) are not files inside it.
+    for name in ("../cell_models_evil/x.json", "./", ".", "x/..")
+        @test throws_with(() -> SNNSonata._component_file(joinpath(dir, "cell_models"), name, "x"),
+                          "leaves the component directory")
+    end
+
     # Helper: NUL bytes and empty names are rejected.
     @test throws_with(() -> SNNSonata._component_file(dir, "a\0b.json", "x"), "invalid file name")
     @test throws_with(() -> SNNSonata._component_file(dir, "", "x"), "invalid file name")
@@ -163,7 +170,7 @@ end
     @test throws_with(() -> quiet_build(sim), "SNN key cortex_100 is already used")
 
     # Keys that are keywords of SNNModels `compose` are refused.
-    for reserved in ("name", "silent")
+    for reserved in ("name", "silent", "time")
         dir = mktempdir()
         sim = write_small_circuit(dir; node_types = extra_type(reserved))
         h5open(joinpath(dir, "network", "nodes.h5"), "r+") do f
