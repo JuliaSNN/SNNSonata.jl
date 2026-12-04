@@ -227,14 +227,43 @@ end
 function _spiking_synapse(pre_pop, post_pop, receptor, W, delays, name)
     if delays === nothing
         syn = SpikingSynapse(pre_pop, post_pop, receptor; conn = W, name = String(name))
+        _check_stored_structure(syn, W, name)
     else
         syn = SpikingSynapse(pre_pop, post_pop, receptor; conn = W, name = String(name),
                              delay_dist = Dirac(delays[1]))
-        FT = eltype(syn.W)
-        syn.param.delaytime = allequal(delays) ? FT[delays[1]] : FT.(delays)
+        # The delays are in the CSC order of `W`: they are valid only if SNNModels kept it.
+        _check_stored_structure(syn, W, name)
+        _set_delays!(syn, delays, name)
     end
-    # Guard against a future SNNModels change of the stored synapses (order or count).
-    length(syn.W) == nnz(W) ||
-        throw(ArgumentError("block $name: SNNModels stored $(length(syn.W)) synapses, expected $(nnz(W))"))
+    return syn
+end
+
+# Error unless SNNModels stored the synapses of `syn` with the CSC structure of `W` (same
+# column pointers and row indices, hence the same synapse order and count). Probed on
+# SNNModels 2.3.1, src/connections/spiking_synapse.jl:74-76 (fields `colptr`, `I`) and
+# :227 (`_csc_int32(w)` keeps the CSC order of the given matrix).
+function _check_stored_structure(syn, W::SparseMatrixCSC, name)
+    (syn.colptr == W.colptr && syn.I == W.rowval) || throw(ArgumentError(
+        "block $name: SNNModels stored the synapses with a different CSC structure than " *
+        "the assembled matrix ($(length(syn.I)) synapses, expected $(nnz(W))); per-synapse " *
+        "values would be misaligned"))
+    return nothing
+end
+
+# Write the per-synapse delays (ms, CSC order) into the delay parameter of `syn`.
+# SNNModels has no public way to pass explicit delays (manifesto A6, O1); the field
+# `delaytime::Vector{FT}` of `SpikingSynapseDelayParameter` (SNNModels 2.3.1,
+# src/connections/spiking_synapse.jl:32-36) holds one delay per synapse or one common
+# delay, and is converted to steps at the first `forward!` (:43-49).
+function _set_delays!(syn, delays::AbstractVector{<:Real}, name)
+    syn.param isa SNNModels.SpikingSynapseDelayParameter || throw(ArgumentError(
+        "block $name: the SNNModels synapse has no per-synapse delay parameter " *
+        "(got $(typeof(syn.param)))"))
+
+    FT = eltype(syn.W)
+    delaytime = allequal(delays) ? FT[delays[1]] : FT.(delays)
+    length(delaytime) in (1, length(syn.W)) || throw(ArgumentError(
+        "block $name: $(length(delays)) delays for $(length(syn.W)) synapses"))
+    syn.param.delaytime = delaytime
     return syn
 end

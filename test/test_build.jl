@@ -3,6 +3,8 @@
 using SNNModels
 using HDF5
 using JSON
+using Random
+using SparseArrays
 
 # Every synapse of the model as SONATA (source id, target id) => (signed weight, delay).
 # Weights on :gaba are given back their negative sign (A17).
@@ -67,9 +69,66 @@ end
     s = net.model.syn.input_to_cortex__input__cortex_100__glu
     @test s.param.delaytime == [1.0f0]
 
-    # CSC is sorted and delays follow the weights (block with two synapses).
+    # CSC is sorted and delays follow the weights (block with two synapses: SONATA edges
+    # 0 -> 1 (w 3.0, d 1.0) and 2 -> 1 (w 1.0, d 2.5), one per presynaptic column).
     s = net.model.syn.cortex_to_cortex__cortex_100__cortex_101__glu
     @test issorted(s.I[s.colptr[1]:s.colptr[2]-1])
+    @test s.W == Float32[3.0, 1.0]
+    @test s.param.delaytime == Float32[1.0, 2.5]
+end
+
+@testset "delay-free snn:SpikingSynapse edges" begin
+    # Edges exported from delay-free SNNModels synapses: no delay dataset, template
+    # snn:SpikingSynapse -> synapses without a delay parameter and no default_delay warning.
+    types = ["edge_type_id population model_template",
+             "1 cortex_to_cortex snn:SpikingSynapse", "2 input_to_cortex snn:SpikingSynapse"]
+    sim = write_small_circuit(mktempdir(); edge_types = types, with_delays = false)
+    net = @test_logs min_level = Base.CoreLogging.Warn match_mode = :all build_network(sim)
+    @test !isempty(net.model.syn)
+    @test all(s -> s.param isa SNNModels.SpikingSynapseParameter, values(net.model.syn))
+end
+
+@testset "_assemble_csc against sparse(I, J, V)" begin
+    rng = Random.Xoshiro(20261204)
+    for trial in 1:200
+        npost, npre = rand(rng, 1:12), rand(rng, 1:12)
+        # Duplicate-free random (post, pre) pairs in random order.
+        pairs = unique([(rand(rng, 1:npost), rand(rng, 1:npre)) for _ in 1:rand(rng, 1:40)])
+        Random.shuffle!(rng, pairs)
+        post, pre = first.(pairs), last.(pairs)
+        weights = randn(rng, length(pairs))
+        delays = rand(rng, length(pairs))
+
+        W, order = SNNSonata._assemble_csc(npost, npre, pre, post, weights, "random")
+        reference = sparse(post, pre, weights, npost, npre)
+        @test W.colptr == reference.colptr
+        @test W.rowval == reference.rowval
+        @test W.nzval == reference.nzval
+
+        # `order` maps edges to CSC slots: the delay of slot s belongs to its (post, pre).
+        delay_matrix = sparse(post, pre, delays, npost, npre)
+        @test delays[order] == delay_matrix.nzval
+    end
+end
+
+@testset "per-synapse delays are written only into a matching synapse" begin
+    net = quiet_build(write_small_circuit(mktempdir()))
+    delayed = net.model.syn.cortex_to_cortex__cortex_100__cortex_101__glu
+    W = SparseMatrixCSC(2, 3, [1, 2, 3, 3], [1, 1], [3.0, 1.0])
+
+    # Structure of the stored synapse vs the assembled matrix.
+    @test SNNSonata._check_stored_structure(delayed, W, :b) === nothing
+    other = SparseMatrixCSC(2, 3, [1, 2, 3, 3], [2, 1], [3.0, 1.0])
+    @test throws_with(() -> SNNSonata._check_stored_structure(delayed, other, :b), "structure")
+
+    # Delay count must be 1 or one per synapse.
+    @test throws_with(() -> SNNSonata._set_delays!(delayed, [1.0, 2.0, 3.0], :b), "3 delays")
+    SNNSonata._set_delays!(delayed, [4.0, 4.0], :b)
+    @test delayed.param.delaytime == [4.0f0]
+
+    # A synapse without a delay parameter cannot take delays.
+    plain = SNNModels.SpikingSynapse(net.model.pop.cortex_100, net.model.pop.cortex_101, :glu; conn = W)
+    @test throws_with(() -> SNNSonata._set_delays!(plain, [1.0, 2.0], :b), "delay parameter")
 end
 
 @testset "brute-force table, both edge populations" begin
