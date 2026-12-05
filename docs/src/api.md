@@ -21,6 +21,7 @@ EdgePopulation
 
 ```@docs
 build_network
+import_bmtk_config
 SonataNetwork
 PointNeuronTemplate
 default_templates

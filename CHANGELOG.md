@@ -1,5 +1,20 @@
 # SNNSonata changelog
 
+## Unreleased
+
+Improvements.
+
+- `import_bmtk_config(config_path; dt, variables)` imports a BMTK/PointNet run config
+  (manifest, networks, inputs and run in one file, no circuit_config.json, `$VARS` given by
+  the caller) of NEST `glif_psc_double_alpha` networks: `GLIF` populations (receptor arrays
+  as `AlphaCurrentSynapse` ports), BMTK weights (`nsyns * syn_weight`), NEST delay rounding
+  with the delay histogram in `net.report`, and SONATA spike inputs.
+- `build_network` composes the model with positional containers (23 s to 0.1 s for 1920
+  synapse objects); `SonataNetwork` carries a `report` of the import.
+- Examples `examples/glif_psc_import/` (`run_small_nll.jl` with a Slurm file,
+  `memory_and_delays.jl`) and a synthetic GLIF network generator for the tests.
+- SNNModels compat is `2.4`.
+
 ## 0.1.0
 
 First release (SONATA Tier 1: point-neuron circuits and spike files).

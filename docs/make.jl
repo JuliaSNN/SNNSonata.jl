@@ -14,6 +14,7 @@ makedocs(
         "Home" => "index.md",
         "Tutorial" => "tutorial.md",
         "Format conventions" => "format.md",
+        "GLIF import from BMTK" => "glif_import.md",
         "API" => "api.md",
     ],
 )
