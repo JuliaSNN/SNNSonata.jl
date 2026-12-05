@@ -63,6 +63,7 @@ include("templates/snn_serialization.jl")
 # Builder: SONATA circuit -> SNNModels model
 include("build/populations.jl")
 include("build/synapses.jl")
+include("build/glif_synapses.jl")
 include("build/inputs.jl")
 include("build/build_network.jl")
 

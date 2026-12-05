@@ -17,7 +17,10 @@ Result of [`build_network`](@ref).
 
 Fields: `model` (the SNNModels `compose` NamedTuple, run it with `sim!`); `node_map`
 (SNN population key => (SONATA population, SONATA node id of each neuron 1..N)); `dt`
-(ms, from the simulation config or 0.125); `tstop` (ms, from `run.tstop`, or `nothing`).
+(ms, from the simulation config or 0.125); `tstop` (ms, from `run.tstop`, or `nothing`);
+`report` (counts of the import: for every edge population built onto GLIF double-alpha
+populations the number of edges, blocks and synapses, dropped self-connections, merged
+repeated edges and the delay histogram in steps; empty for other networks).
 
 # Example
 ```jldoctest
@@ -38,7 +41,10 @@ struct SonataNetwork{M<:NamedTuple}
     node_map::Dict{Symbol,Tuple{String,Vector{Int}}}
     dt::Float64
     tstop::Union{Nothing,Float64}
+    report::Dict{String,Any}
 end
+
+SonataNetwork(model, node_map, dt, tstop) = SonataNetwork(model, node_map, dt, tstop, Dict{String,Any}())
 
 function Base.show(io::IO, net::SonataNetwork)
     print(io, "SonataNetwork($(length(net.model.pop)) populations, $(length(net.model.syn)) ",
@@ -82,7 +88,9 @@ end
 Build an SNNModels model from a SONATA circuit: virtual populations become `Identity`
 relays driven by their spike inputs, point-neuron populations become one `IF` population
 per node type (through `templates`, or exactly for `snn:IF` node types), edges become
-static `SpikingSynapse`s with per-synapse delays.
+static `SpikingSynapse`s with per-synapse delays. Node types of model
+`nest:glif_psc_double_alpha` become `GLIF` populations and their edges a fast and a slow alpha
+receptor per NEST port (see the documentation page "GLIF import").
 
 - `dt` (ms): defaults to `run.dt` of the simulation config, else 0.125; used by the weight
   scale of delta-synapse templates and stored in the result.
@@ -117,7 +125,7 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
         throw(ArgumentError("default_delay must be a finite number of ms >= 0, got $default_delay"))
 
     built = _build_populations(circuit, templates, step, _initial_potential(circuit, v_init))
-    synapses = _build_synapses(circuit, built, Float64(default_delay))
+    synapses = _build_synapses(circuit, built, step, Float64(default_delay))
     stimuli = _build_inputs(circuit, built, spikes)
 
     # compose stores everything in one keyword namespace: a shared key would be lost.
@@ -129,7 +137,7 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
         throw(ArgumentError("component names reserved by SNNModels compose: $(join(reserved, ", "))"))
 
     model = compose(; built.populations..., synapses..., stimuli..., name = String(name), silent = true)
-    return SonataNetwork(model, built.node_map, step, _run_value(circuit, "tstop"))
+    return SonataNetwork(model, built.node_map, step, _run_value(circuit, "tstop"), built.stats)
 end
 
 build_network(config_path::AbstractString; kwargs...) = build_network(read_circuit(config_path); kwargs...)

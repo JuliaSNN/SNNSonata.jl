@@ -6,7 +6,9 @@
 #
 # One edge population can connect several SNN populations (node types are split) and use
 # both receptors, so its edges are partitioned into blocks (pre key, post key, receptor);
-# each block is one `SpikingSynapse`. Edges are static (Tier 1: no plasticity).
+# each block is one `SpikingSynapse`. Edges are static (Tier 1: no plasticity). Edge
+# populations that target GLIF double-alpha populations take the path of
+# `build/glif_synapses.jl`.
 
 # ---------------------------------------------------------------------------------------
 # Constants
@@ -24,14 +26,18 @@ const _RECEPTOR_NAME = r"\A[A-Za-z0-9_]+\z"
 # ---------------------------------------------------------------------------------------
 
 """
-    _build_synapses(circuit, built, default_delay) -> Dict{Symbol,Any}
+    _build_synapses(circuit, built, dt, default_delay) -> Dict{Symbol,Any}
 
 Build every edge population of `circuit` (sorted by name) as static `SpikingSynapse`s.
 """
-function _build_synapses(circuit, built, default_delay::Float64)
+function _build_synapses(circuit, built, dt::Float64, default_delay::Float64)
     synapses = Dict{Symbol,Any}()
     for name in sort!(collect(keys(circuit.edges)))
-        merge!(synapses, _build_edge_population(circuit, circuit.edges[name], built, default_delay))
+        edges = circuit.edges[name]
+        part = _targets_glif(built, edges) ?
+               _build_glif_edge_population(circuit, edges, built, dt, default_delay) :
+               _build_edge_population(circuit, edges, built, default_delay)
+        merge!(synapses, part)
     end
     return synapses
 end
