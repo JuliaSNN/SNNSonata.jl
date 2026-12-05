@@ -84,16 +84,19 @@ end
 """
     write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8, k_lgn = 6,
                            k_bkg = 2, n_types = 3, tstop = 200.0, dt = 0.25, seed = 1,
-                           multapse = false) -> NamedTuple
+                           multapse = false, delay_dataset = false) -> NamedTuple
 
 Write the network and one run config under `dir`; `k_*` is the mean in-degree of every V1
 neuron from V1, LGN and background; `n_types` V1 node types (parameters cycle through the
-three base types) give `n_types^2` v1 -> v1 edge types with 53 distinct delays. `multapse = true` repeats the first V1 edge. Returns the
+three base types) give `n_types^2` v1 -> v1 edge types with 53 distinct delays.
+`delay_dataset = true` writes a per-edge `delay` dataset in the v1 edges (the edge-type delay
+plus 0, 0.25 or 0.5 ms), so that one block holds several delays. `multapse = true` repeats the first V1 edge. Returns the
 paths (`config`, `variables`, `lgn_spikes`, `bkg_spikes`), the node type of every V1 row and
 the edge lists (`v1`, `lgn`, `bkg`: sources, targets, types, weights, nsyns, delays).
 """
 function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8, k_lgn = 6,
-                                k_bkg = 2, n_types = 3, tstop = 200.0, dt = 0.25, seed = 1, multapse = false)
+                                k_bkg = 2, n_types = 3, tstop = 200.0, dt = 0.25, seed = 1, multapse = false,
+                                delay_dataset = false)
     rng = Xoshiro(seed)
     net = joinpath(dir, "network")
     mkpath(net)
@@ -135,6 +138,7 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
                                (blk -> blk.a % 3 == 0 ? -1.0 : 1.0); nsyns_column = false)
     multapse && length(v1.sources) > 0 &&
         glif_fixture_repeat_first!(v1)
+    delay_dataset && (v1 = merge(v1, (delays = v1.delays .+ 0.25 .* rand(rng, 0:2, length(v1.delays)),)))
     lgn_block = [(a = 0, b = 0, zip((:sources, :targets), glif_fixture_pairs(rng, 0:n_lgn-1, 0:n_v1-1, k_lgn * n_v1))...)]
     lgn = glif_fixture_assemble(rng, lgn_block, (_ -> GLIF_FIXTURE_LGN_EDGE_TYPE[1]),
                                 (_ -> GLIF_FIXTURE_LGN_EDGE_TYPE[2]), (_ -> 1.0); nsyns_column = false)
@@ -142,8 +146,9 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
     bkg = glif_fixture_assemble(rng, bkg_block, (_ -> GLIF_FIXTURE_BKG_EDGE_TYPE[1]),
                                 (_ -> GLIF_FIXTURE_BKG_EDGE_TYPE[2]), (_ -> 1.0); nsyns_column = true)
 
-    glif_fixture_write_edges(net, "v1_v1_edges.h5", "v1_to_v1", "v1", "v1", v1;
-                             extra = Dict("n_syns_" => rand(rng, 1:5, length(v1.sources))))
+    v1_extra = Dict{String,Any}("n_syns_" => rand(rng, 1:5, length(v1.sources)))
+    delay_dataset && (v1_extra["delay"] = v1.delays)
+    glif_fixture_write_edges(net, "v1_v1_edges.h5", "v1_to_v1", "v1", "v1", v1; extra = v1_extra)
     glif_fixture_write_edges(net, "lgn_v1_edges.h5", "lgn_to_v1", "lgn", "v1", lgn)
     glif_fixture_write_edges(net, "bkg_v1_edges.h5", "bkg_to_v1", "bkg", "v1", bkg;
                              extra = Dict("nsyns" => bkg.nsyns), weight_type = Float32)

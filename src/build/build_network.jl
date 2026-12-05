@@ -136,7 +136,9 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
     isempty(reserved) ||
         throw(ArgumentError("component names reserved by SNNModels compose: $(join(reserved, ", "))"))
 
-    model = compose(; built.populations..., synapses..., stimuli..., name = String(name), silent = true)
+    # Containers are passed as positional arguments: splatting thousands of components as
+    # keywords would make Julia compile a method for a NamedTuple of that many fields.
+    model = compose(built.populations, synapses, stimuli; name = String(name), silent = true)
     return SonataNetwork(model, built.node_map, step, _run_value(circuit, "tstop"), built.stats)
 end
 

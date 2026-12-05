@@ -110,10 +110,10 @@ function _add_virtual!(built, pop::NodePopulation)
     return built
 end
 
-# Keywords of SNNModels `compose(args...; name, silent, time, kwargs...)` (SNNModels 2.3.1,
-# src/utils/util.jl:211): a component with one of these keys would be taken as the keyword
-# instead of a population, synapse or stimulus.
-const _COMPOSE_KEYWORDS = (:name, :silent, :time)
+# Keys that `compose(pops, syns, stims; name, silent, time)` treats specially (SNNModels
+# 2.4.0, src/utils/util.jl: `name` is skipped inside containers, `pop`, `syn` and `stim` are
+# descended into): a component with one of these keys would be lost or misplaced.
+const _COMPOSE_KEYWORDS = (:name, :silent, :time, :pop, :syn, :stim)
 
 # Reserve the SNN key of a SONATA population (or one node type of it). Split keys such as
 # `A_100` can coincide with a SONATA population really named `A_100`: refuse instead of
