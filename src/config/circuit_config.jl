@@ -90,12 +90,20 @@ end
 
 Expanded manifest of `config`, read from `config_path`. As in BMTK, the built-in variable
 `\${configdir}` (or `\$configdir`) is the directory of the config file, unless the manifest
-defines `configdir` itself.
+defines `configdir` itself. Variables given to `read_circuit(...; variables)` are added to
+every manifest and win over a manifest entry of the same name.
 """
 function _manifest_of(config::AbstractDict, config_path::AbstractString)
     builtins = Dict("configdir" => dirname(abspath(config_path)))
-    return _expand_manifest(get(config, "manifest", Dict{String,Any}()); builtins)
+    manifest = Dict{String,Any}(String(lstrip(String(k), '\$')) => v
+                                for (k, v) in get(config, "manifest", Dict{String,Any}()))
+    merge!(manifest, _EXTRA_VARIABLES[])
+    return _expand_manifest(manifest; builtins)
 end
+
+# Variables supplied by the caller of `read_circuit`, visible to every `_manifest_of` call
+# made while it runs (a scoped value: no argument is threaded through the readers).
+const _EXTRA_VARIABLES = ScopedValue(Dict{String,Any}())
 
 # ---------------------------------------------------------------------------------------
 # Which config was given
@@ -104,15 +112,19 @@ end
 """
     _load_configs(path) -> (circuit, circuit_path, simulation, simulation_path)
 
-Find the circuit config (and simulation config, if any) from any of the three config
-forms. `simulation` is `nothing` for a bare circuit config.
+Find the circuit config (and simulation config, if any) from any of the four config
+forms (circuit config; simulation config; BMTK top-level config; BMTK run config with
+`networks` and `run` or `inputs` in one file). `simulation` is `nothing` for a bare circuit config.
 """
 function _load_configs(path::AbstractString)
     path = abspath(path)
     config = _read_json(path)
     isa_string(key) = get(config, key, nothing) isa AbstractString
 
-    if haskey(config, "networks")
+    if haskey(config, "networks") && (haskey(config, "run") || haskey(config, "inputs"))
+        # BMTK run config: circuit and simulation in one file (no circuit_config.json).
+        return config, path, config, path
+    elseif haskey(config, "networks")
         return config, path, nothing, ""
     elseif isa_string("network") && isa_string("simulation")
         # BMTK top-level config: both entries are paths relative to this file.
@@ -232,16 +244,23 @@ function _check_edge_endpoints(pop::EdgePopulation, nodes, h5path)
     return nothing
 end
 
-# Node sets file: from the simulation config, else from the circuit config, else none.
+# Node sets file: from the simulation config, else from the circuit config, else none; sets
+# written inline as `node_sets` objects of the configs are added (the file wins on a clash).
 function _read_node_sets(simulation, circuit, circuit_vars, circuit_dir)
     path = if simulation !== nothing && haskey(simulation, "node_sets_file")
         simulation["node_sets_file"]
     elseif haskey(circuit, "node_sets_file")
         _resolve_path(_string_entry(circuit, "node_sets_file", "circuit config"), circuit_vars, circuit_dir)
     else
-        return Dict{String,Any}()
+        nothing
     end
-    return _read_json(path)
+    sets = Dict{String,Any}()
+    for config in (circuit, simulation)
+        inline = config === nothing ? nothing : get(config, "node_sets", nothing)
+        inline isa AbstractDict && merge!(sets, Dict{String,Any}(inline))
+    end
+    path === nothing || merge!(sets, _read_json(path))
+    return sets
 end
 
 # ---------------------------------------------------------------------------------------
@@ -249,15 +268,21 @@ end
 # ---------------------------------------------------------------------------------------
 
 """
-    read_circuit(config_path) -> SonataCircuit
+    read_circuit(config_path; variables = Dict()) -> SonataCircuit
 
 Read a SONATA circuit from a circuit config, a simulation config (the circuit it points to
-is read) or a BMTK top-level `config.json`. Reads every node and edge population, the type
+is read), a BMTK top-level `config.json` or a BMTK run config that holds `networks` and
+`run` or `inputs` in one file. Reads every node and edge population, the type
 tables, the node sets and the simulation config; dynamics parameter files and spike files
 are read later by [`build_network`](@ref).
 
 Paths in the configs may use `manifest` variables (`\$NAME` or `\${NAME}`) and the BMTK
 built-in `\${configdir}`, the directory of the config file that contains the path.
+`variables` (name => value, with or without a leading `\$`) defines further variables, for
+example the input directories that BMTK run scripts substitute before running; they win
+over manifest entries of the same name. Node sets given inline (`node_sets` object of a
+config) are read; a node set name that is not defined but is the name of a node population
+selects that whole population.
 
 # Example
 ```jldoctest
@@ -272,7 +297,12 @@ read_circuit(cfg)
 SonataCircuit(1 node populations (10 nodes), 1 edge populations (90 edges), simulation config: yes)
 ```
 """
-function read_circuit(config_path::AbstractString)
+function read_circuit(config_path::AbstractString; variables::AbstractDict = Dict{String,String}())
+    extra = Dict{String,Any}(String(lstrip(String(k), '\$')) => String(v) for (k, v) in variables)
+    return @with _EXTRA_VARIABLES => extra _read_circuit(config_path)
+end
+
+function _read_circuit(config_path::AbstractString)
     isfile(config_path) || throw(ArgumentError("config file not found: $config_path"))
     circuit, circuit_path, simulation, simulation_path = _load_configs(config_path)
 

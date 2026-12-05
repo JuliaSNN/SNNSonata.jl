@@ -28,7 +28,7 @@ using Distributions: Dirac
 # ---------------------------------------------------------------------------------------
 
 export read_circuit, SonataCircuit, NodePopulation, EdgePopulation
-export build_network, SonataNetwork, PointNeuronTemplate, default_templates
+export build_network, import_bmtk_config, SonataNetwork, PointNeuronTemplate, default_templates
 export export_network
 export read_spikes, write_spikes, PopulationSpikes
 export validate_sonata
@@ -66,6 +66,7 @@ include("build/synapses.jl")
 include("build/glif_synapses.jl")
 include("build/inputs.jl")
 include("build/build_network.jl")
+include("build/bmtk_import.jl")
 
 # Exporter: SNNModels model -> SONATA files
 include("export/model_inspection.jl")

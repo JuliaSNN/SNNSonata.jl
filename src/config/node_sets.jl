@@ -23,6 +23,10 @@ function _resolve_node_set(circuit, name::AbstractString)
 end
 
 function _resolve_node_set(circuit, name::String, visiting::Set{String})
+    # BMTK accepts the name of a population as a node set.
+    if !haskey(circuit.node_sets, name) && haskey(circuit.nodes, name)
+        return Dict(name => sort(circuit.nodes[name].node_id))
+    end
     haskey(circuit.node_sets, name) || throw(ArgumentError("unknown node set \"$name\""))
     # A set that is reached again while it is being resolved refers to itself.
     name in visiting && throw(ArgumentError("node set \"$name\" refers to itself (recursion)"))
