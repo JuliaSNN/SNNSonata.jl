@@ -20,6 +20,7 @@ using HDF5
 using JSON
 using SNNModels
 using SparseArrays
+using Base.ScopedValues: ScopedValue, @with
 using Distributions: Dirac
 
 # ---------------------------------------------------------------------------------------
@@ -54,8 +55,9 @@ include("spikes/spike_file.jl")
 include("config/circuit_config.jl")
 include("config/node_sets.jl")
 
-# Templates: SONATA model_template -> SNNModels IF
+# Templates: SONATA model_template -> SNNModels IF, or GLIF for glif_psc_double_alpha
 include("templates/point_neuron.jl")
+include("templates/glif_double_alpha.jl")
 include("templates/snn_serialization.jl")
 
 # Builder: SONATA circuit -> SNNModels model

@@ -5,9 +5,10 @@
 #          and ids), and, per SONATA population, the SNN key and local index of every row
 #          (used to map edges), plus the weight scale of every SNN population.
 #
-# Virtual populations become `Identity` relays. Simulated populations become one `IF`
-# population per node type: an SNNModels `IF` has a single parameter set, while a SONATA
-# population can mix node types (key `<pop>_<node_type_id>` when there is more than one).
+# Virtual populations become `Identity` relays. Simulated populations become one population
+# per node type (an `IF`, or a `GLIF` for `nest:glif_psc_double_alpha`): an SNNModels
+# population has a single parameter set, while a SONATA population can mix node types (key
+# `<pop>_<node_type_id>` when there is more than one).
 
 # ---------------------------------------------------------------------------------------
 # Result of this step
@@ -20,6 +21,9 @@ function _empty_population_build()
             row_key = Dict{String,Vector{Symbol}}(),      # SONATA pop => SNN key of each row
             row_local = Dict{String,Vector{Int}}(),       # SONATA pop => local index of each row
             weight_scale = Dict{Symbol,Float64}(),        # SNN key => template weight scale
+            ports = Dict{Symbol,Vector{Float64}}(),       # GLIF key => amp_slow of every port
+            refractory = Tuple{Symbol,Float64}[],         # GLIF key, t_ref where NEST and SNN steps differ
+            stats = Dict{String,Any}(),                   # counts reported by the synapse step
             virtual = Set{String}())                      # names of virtual SONATA pops
 end
 
@@ -71,7 +75,18 @@ function _build_populations(circuit, templates::AbstractDict, dt::Float64,
             _add_simulated!(built, pop, circuit, templates, dt, v_init)
         end
     end
+    _warn_refractory(built, dt)
     return built
+end
+
+# One warning for all GLIF types whose refractory step count differs from NEST's.
+function _warn_refractory(built, dt::Real)
+    isempty(built.refractory) && return nothing
+    values = sort!(unique(last.(built.refractory)))
+    @warn "$(length(built.refractory)) GLIF populations have t_ref that is not a multiple of " *
+          "dt = $dt ms (t_ref in ms: $(join(values, ", "))): NEST counts ceil(t_ref/dt) refractory " *
+          "steps, SNNModels round(t_ref/dt)"
+    return nothing
 end
 
 # Error if `n` cannot be an SNNModels index (populations and synapses use Int32).
@@ -136,10 +151,11 @@ function _add_simulated!(built, pop::NodePopulation, circuit, templates, dt, v_i
         rows = findall(==(type_id), pop.node_type_id)
         key = length(type_ids) == 1 ? Symbol(pop.name) : Symbol(pop.name, "_", type_id)
         _claim_key!(built, key, pop.name, type_id)
-        neurons, scale = _build_node_type(pop, rows, key, circuit, templates, dt)
+        neurons, scale, glif = _build_node_type(pop, rows, key, circuit, templates, dt)
         v_init === nothing || (neurons.v .= v_init)
         built.populations[key] = neurons
         built.weight_scale[key] = scale
+        glif === nothing || _register_glif!(built, key, glif, dt)
         _register_rows!(built, pop, key, rows)
     end
     return built
@@ -154,7 +170,8 @@ function _uniform_attribute(pop::NodePopulation, rows, name)
     return only(values)
 end
 
-# Build the IF population of one node type; return it and its weight scale.
+# Build the population of one node type; return it, its weight scale and, for GLIF
+# double-alpha types, the `GlifDoubleAlphaType` (else `nothing`).
 function _build_node_type(pop, rows, key, circuit, templates, dt)
     template_name = _uniform_attribute(pop, rows, "model_template")
     template_name isa String ||
@@ -163,13 +180,16 @@ function _build_node_type(pop, rows, key, circuit, templates, dt)
     dynamics_file = _uniform_attribute(pop, rows, "dynamics_params")
     overrides = _per_node_parameters(pop, rows)
 
+    template_name == GLIF_DOUBLE_ALPHA_TEMPLATE &&
+        return _build_glif_node_type(pop, rows, key, circuit, dynamics_file, overrides)
+
     if template_name == "snn:IF"
         # Exact SNNModels description: per-node values would silently differ from the file.
         isempty(overrides) ||
             throw(ArgumentError("node population $(pop.name): per-node dynamics_params are not " *
                                 "allowed for snn:IF node types"))
         path = _dynamics_path(circuit, dynamics_file, pop)
-        return _deserialize_if(_read_json(path), length(rows), path), 1.0
+        return _deserialize_if(_read_json(path), length(rows), path), 1.0, nothing
     end
 
     template = get(templates, template_name, nothing)
@@ -184,7 +204,37 @@ function _build_node_type(pop, rows, key, circuit, templates, dt)
     neurons = IF(; N = length(rows), param = parts.param, synapse = parts.synapse,
                  spike = parts.spike, name = String(key))
     neurons.I .= parts.I
-    return neurons, parts.weight_scale
+    return neurons, parts.weight_scale, nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# GLIF double-alpha node types
+# ---------------------------------------------------------------------------------------
+
+# The dynamics file is read as a whole (its values are numbers, flags and arrays). Per-node
+# HDF5 values `dynamics_params/<p>` that are equal within the type override the file.
+function _build_glif_node_type(pop, rows, key, circuit, dynamics_file, overrides)
+    where = "population $(pop.name), node type $(pop.node_type_id[first(rows)])"
+    params = dynamics_file === nothing ? Dict{String,Any}() :
+             _read_json(_dynamics_path(circuit, dynamics_file, pop))
+    merge!(params, overrides)
+    glif = _glif_double_alpha_type(params, where)
+
+    neurons = GLIF(; N = length(rows), param = glif.param, synapse = glif.synapse,
+                   VFT = Vector{_GLIF_FLOAT}, name = String(key))
+    glif.v_init === nothing || (neurons.v .= glif.v_init)
+    return neurons, 1.0, glif
+end
+
+# Keep the receptor amplitudes of a GLIF type for the synapse step, and note a refractory
+# period that NEST (rounds up to whole steps) and SNNModels (rounds to the nearest) count
+# differently.
+function _register_glif!(built, key::Symbol, glif::GlifDoubleAlphaType, dt::Real)
+    built.ports[key] = glif.amp_slow
+    t_ref = Float64(glif.param.t_ref)
+    nest_steps = cld(round(Int, t_ref / 0.001), max(1, round(Int, dt / 0.001)))
+    nest_steps == round(Int, t_ref / dt) || push!(built.refractory, (key, t_ref))
+    return built
 end
 
 # ---------------------------------------------------------------------------------------
