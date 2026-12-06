@@ -13,7 +13,7 @@ nodes:
     population_by: pop_name                          # one GLIF population per value of this node-type column
     merge: {L4_Exc: [e4Nr5a1, e4Rorb, e4Scnn1a, e4other]}
     parameters_from: dynamics_params
-    refractory_rounding: ceil                        # NEST counts ceil(t_ref/dt) refractory steps; t_ref is shifted to it
+    refractory_rounding: round                       # default; "ceil" matches the NEST step count but was not closer to NEST over 10 trials (see docs)
     node_columns: [x, z]                             # must exist; used for the core selection of the analysis
   lgn: {model: spike_source}
   bkg: {model: spike_source}

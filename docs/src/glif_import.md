@@ -106,7 +106,7 @@ nodes:
     merge: {L4_Exc: [e4Nr5a1, e4Rorb, e4Scnn1a, e4other]}   # class: [labels]
     parameters_from: dynamics_params
     node_columns: [x, z]                              # must exist in the node population
-    refractory_rounding: ceil                         # round (default) | ceil, see "Known differences from NEST"
+    refractory_rounding: round                        # round (default) | ceil, see "Known differences from NEST"
   lgn: {model: spike_source}
 edges:
   v1_to_v1: &glif_edges
@@ -160,6 +160,9 @@ times are Float32 in SNNModels.
   (`exp(-k t_ref)`, `glif_psc_double_alpha.cpp:436,448`); SNNModels uses the same `t_ref` for that decay, so the shift
   changes that factor by `exp(-k * shift)`, with `shift < dt` (for `k = 0.1`/ms and `dt = 0.25` at most 2.5 %). The
   shift is computed for the build `dt`; running `sim!` with another `dt` loses it.
+  Measured on small_nll (10 trials, angle 0, 4090 core neurons, dt 0.25): `ceil` was not closer to NEST than `round` (Spearman
+  0.9771 against 0.9775; pooled median rates of the four L6/L1 classes within 0.12 Hz of NEST under `round`), so the shipped
+  descriptor keeps `round`.
 - State is Float32; the clock accumulates `dt` in Float32, so a spike time exactly on the
   grid can fall one step late at some `dt`.
 - No plasticity, no noise.
