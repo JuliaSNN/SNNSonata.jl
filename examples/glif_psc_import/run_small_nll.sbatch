@@ -21,7 +21,8 @@
 #     sbatch examples/glif_psc_import/run_small_nll.sbatch               # 8 threads (default)
 #     sleep 60; sbatch -c 1 examples/glif_psc_import/run_small_nll.sbatch # 1 thread
 #
-# Environment: SMALL_NLL_CONFIG (required), SMALL_NLL_VARS, SPIKE_ARGS (extra `--spikes POP=FILE` options, one
+# Environment: SMALL_NLL_CONFIG (required), NPT (neurons per thread of SNNModels: auto or N; unset = auto when threads > 1,
+#          else off; the value used is in the JSON), SMALL_NLL_VARS, SPIKE_ARGS (extra `--spikes POP=FILE` options, one
 #          string; the text {trial} is replaced), NEST_SPIKES, TRIAL (default 0), DT (default 0.25), DURATION (ms,
 #          default: run.tstop of the config), MERGE (default: the four L4 excitatory labels into L4_Exc; set to
 #          "none" for no merge), WEIGHT_FUNCTIONS (default: the three small_nll names, mapped to syn_weight), JULIAUP_CHANNEL (default 1.12), OUT_ROOT (default ./small_nll_runs), JULIA_DEPOT_PATH.
@@ -57,6 +58,7 @@ WEIGHT_FUNCTIONS="${WEIGHT_FUNCTIONS:-weight_function_recurrent weight_function_
 export JULIAUP_CHANNEL="${JULIAUP_CHANNEL:-1.12}"      # the cluster juliaup default is 1.13.2
 
 ARGS=("$SMALL_NLL_CONFIG" --threads "$THREADS" --dt "${DT:-0.25}" --trial "$TRIAL" --out "$OUT")
+[[ -n "${NPT:-}" ]] && ARGS+=(--neurons-per-thread "$NPT")
 [[ -n "${DURATION:-}" ]] && ARGS+=(--duration "$DURATION")
 [[ -n "${SMALL_NLL_VARS:-}" ]] && ARGS+=(--vars "$SMALL_NLL_VARS")
 [[ "$MERGE" != "none" ]] && ARGS+=(--merge "$MERGE")

@@ -17,9 +17,10 @@
 # weight and delay. Edges are never merged or deduplicated: LGN pairs with several separate
 # edges keep each of them (NEST creates separate connections), and a repeated pair stays two
 # synapses. The group of an edge is its edge type's signature (synapse model and every
-# edge-type property that is not weight, delay or receptor): edge types with different
-# signatures between the same two populations go to different objects (suffix `__g<k>`), so
-# nothing that differs beyond weight, delay and receptor is merged.
+# edge-type property that could change the dynamics, see `_SYNAPSE_FILE_PER_SYNAPSE_KEYS`): edge
+# types with different signatures between the same two populations go to different objects
+# (suffix `__g<k>`). Names of synaptic-model files and per-edge values (weight, delay, nsyns,
+# receptor) do not split groups.
 
 # ---------------------------------------------------------------------------------------
 # Constants
@@ -28,10 +29,22 @@
 # `weight_function` names of BMTK PointNet that compute `syn_weight * nsyns`.
 const _BMTK_WEIGHT_FUNCTIONS = ("default_weight_fnc", "set_syn_weight", "wmax")
 
-# Edge-type columns that are not part of the grouping signature: per-synapse values (weight,
-# delay, nsyns), the node selectors, the id, and the files read separately.
-const _EDGE_TYPE_PER_SYNAPSE_COLUMNS = ("edge_type_id", "target_query", "source_query", "delay",
-                                        "syn_weight", "nsyns", "dynamics_params", "model_template")
+# What enters the grouping signature of an edge type (what could change the dynamics of a static
+# synapse) and what does not.
+#   - always: `model_template`;
+#   - entries of the synaptic dynamics_params file: all except the per-synapse values that the importer takes
+#     from the edge itself or that have no effect on a static current synapse (`receptor_type` becomes the
+#     per-synapse receptor index; `delay`, `weight`, `syn_weight`, `nsyns` are per edge) and the file name;
+#   - columns of the edge-types table: only those whose name marks a short-term or long-term plasticity
+#     parameter (`_EDGE_DYNAMICS_COLUMNS`); every other column (node selectors, ids, per-type weight, delay and
+#     nsyns values, `weight_function`, descriptive labels) is metadata and is listed in the report
+#     (`ignored_edge_type_columns`), never merged on silently without being named.
+const _SYNAPSE_FILE_PER_SYNAPSE_KEYS = ("receptor_type", "delay", "weight", "syn_weight", "nsyns")
+const _EDGE_DYNAMICS_COLUMNS = ("synapse_model", "plasticity", "stp", "stdp", "tau_fac", "tau_rec", "tau_f", "tau_d",
+                                "tau_psc", "U", "Wmax", "lambda", "alpha", "mu_plus", "mu_minus", "tau_plus",
+                                "tau_minus", "tau_x", "tau_y", "A_plus", "A_minus")
+const _EDGE_TYPE_KNOWN_COLUMNS = ("edge_type_id", "target_query", "source_query", "delay", "syn_weight", "nsyns",
+                                  "dynamics_params", "model_template", "weight_function")
 
 # ---------------------------------------------------------------------------------------
 # Delay rounding (NEST)
@@ -95,8 +108,9 @@ end
 _edge_has(c::_EdgeNumber) = !isempty(c.columns) || !isempty(c.per_type)
 
 # Receptor port and grouping signature of every edge type. The port is the `receptor_type` of the
-# type's synaptic dynamics_params file; the signature is (model template, the other entries of
-# that file, the remaining columns of the edge-types table).
+# type's synaptic dynamics_params file; the signature is (model template, the entries of that
+# file that can change the dynamics, the plasticity-like columns of the edge-types table): see
+# `_SYNAPSE_FILE_PER_SYNAPSE_KEYS`.
 function _edge_type_info(circuit, edges::EdgePopulation)
     dir = get(circuit.components, "synaptic_models_dir", nothing)
     ports = Dict{Int,Int}()
@@ -115,9 +129,9 @@ function _edge_type_info(circuit, edges::EdgePopulation)
         (value isa Real && isinteger(value) && value >= 1) || throw(ArgumentError(
             "$path: receptor_type must be an integer >= 1 (NEST ports are 1-based), got $(repr(value))"))
         ports[type_id] = Int(value)
-        extra = [k => dynamics[k] for k in sort!(collect(keys(dynamics))) if k != "receptor_type"]
+        extra = [k => dynamics[k] for k in sort!(collect(keys(dynamics))) if !(k in _SYNAPSE_FILE_PER_SYNAPSE_KEYS)]
         columns = [k => v for (k, v) in sort!(collect(edges.types[type_id]); by = first)
-                   if !(k in _EDGE_TYPE_PER_SYNAPSE_COLUMNS) && !_is_missing_value(v)]
+                   if k in _EDGE_DYNAMICS_COLUMNS && !_is_missing_value(v)]
         signatures[type_id] = (_edge_type_value(edges, type_id, "model_template"), JSON.json(extra), columns)
     end
     return ports, signatures
@@ -165,7 +179,13 @@ end
 # weight function carries it.
 @inline function _edge_weight_value(weight, nsyns, modes, edges, e)
     w = _edge_value(weight, edges, e)
-    return modes[edges.edge_type_id[e]] ? w * _edge_value(nsyns, edges, e) : w
+    n = _edge_value(nsyns, edges, e)
+    modes[edges.edge_type_id[e]] && return w * n
+    # The weight function ignores nsyns: a multiplicity other than 1 would be lost silently.
+    n == 1 || throw(ArgumentError("edge population $(edges.name): edge $(e - 1) has nsyns = $n but the weight function " *
+                                  "of its edge type takes syn_weight alone (:syn_weight); map it to :syn_weight_nsyns " *
+                                  "or fix the data"))
+    return w
 end
 
 # ---------------------------------------------------------------------------------------
@@ -283,9 +303,18 @@ function _build_glif_edge_population(circuit, edges::EdgePopulation, built, dt::
     group_of, n_groups = _edge_type_groups(signatures)
     pre = _edge_side(circuit, built, edges.source)
     post = _edge_side(circuit, built, edges.target)
+    # `n_syns_` (trailing underscore) is not read by BMTK: ignored; any value other than 1 is counted and warned.
+    n_syns_values = [g["n_syns_"] for g in values(edges.groups) if haskey(g, "n_syns_")]
+    n_syns_other = sum(count(!=(1), v) for v in n_syns_values; init = 0)
+    n_syns_other > 0 && @warn "edge population $(edges.name): $n_syns_other edges have n_syns_ != 1; BMTK ignores " *
+                              "that column (only `nsyns` multiplies), so does this importer"
+    ignored_columns = sort!(unique(k for t in keys(edges.types) for k in keys(edges.types[t])
+                                   if !(k in _EDGE_TYPE_KNOWN_COLUMNS) && !(k in _EDGE_DYNAMICS_COLUMNS)))
+    isempty(ignored_columns) || @warn "edge population $(edges.name): edge-type columns $(join(ignored_columns, ", ")) " *
+                                      "are recorded but not used to split synapse objects"
     stats = Dict{String,Any}("edges" => n, "nsyns_column" => _edge_has(nsyns),
-                             "n_syns_ignored" => any(g -> haskey(g, "n_syns_"), values(edges.groups)),
-                             "edge_type_groups" => n_groups)
+                             "n_syns_ignored" => !isempty(n_syns_values), "n_syns_not_one" => n_syns_other,
+                             "edge_type_groups" => n_groups, "ignored_edge_type_columns" => ignored_columns)
 
     # Pass 1: object of every edge, object sizes, delay histogram.
     n_post, n_pre = length(post.keys), length(pre.keys)

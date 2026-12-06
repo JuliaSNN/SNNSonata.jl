@@ -269,13 +269,20 @@ end
     err = try; glif_import(fx, vars); nothing; catch e; e; end
     @test err isa ArgumentError && occursin("weight_function_bkg", err.msg) &&
           occursin("weight_functions = Dict(\"weight_function_bkg\" => :syn_weight)", err.msg)
-    # Mapped to the per-edge syn_weight: no nsyns factor, the dataset wins over the type column 9.8125.
-    net = glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :syn_weight))
-    @test bkg_weights(net) == per_edge && !any(==(9.8125f0), bkg_weights(net))
+    # Mapped to the per-edge syn_weight while nsyns is not 1: refused, a multiplicity would be lost silently.
+    @test throws_with(() -> glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :syn_weight)), "nsyns")
     # Mapped to the product, and the built-in names mean the product.
     @test bkg_weights(glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :syn_weight_nsyns))) == with_nsyns
     csv("x", "default_weight_fnc")
     @test bkg_weights(glif_import(fx, vars)) == with_nsyns
+    csv("x", "weight_function_bkg")
+    # nsyns equal to 1 everywhere (as in small_nll): mapped to :syn_weight, the dataset wins over the type column 9.8125.
+    h5open(joinpath(dir, "network", "bkg_v1_edges.h5"), "r+") do file
+        ds = file["edges/bkg_to_v1/0/nsyns"]
+        ds[:] = ones(eltype(ds), length(ds))
+    end
+    net = glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :syn_weight))
+    @test bkg_weights(net) == per_edge && !any(==(9.8125f0), bkg_weights(net))
     # An unknown rule symbol is refused.
     csv("x", "weight_function_bkg")
     @test throws_with(() -> glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :nsyns)), "must be one of")
@@ -286,6 +293,28 @@ end
                                    Dict(1 => Dict("syn_weight" => "9.8125")))
     number = SNNSonata._edge_number(pop, "syn_weight")
     @test [SNNSonata._edge_value(number, pop, e) for e in 1:3] == [2.5, -3.0, 9.8125]   # group 1 has no dataset
+end
+
+@testset "edge types with distinct synaptic files and irrelevant keys give one object per pair" begin
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 6, classes = :by_base, variants = true, rich_synaptic = true)
+    vars = JSON.parsefile(fx.variables)
+    rich = Dict("weight_function_recurrent" => :syn_weight)
+    net = glif_import(fx, vars; weight_functions = rich)
+    # 36 v1 edge types with their own files, delay/weight keys and descriptive columns -> 3 x 3 class pairs.
+    @test net.report["v1_to_v1"]["edge_type_groups"] == 1
+    @test count(k -> startswith(String(k), "v1_to_v1"), keys(net.model.syn)) == 9
+    @test length(net.model.syn) == 9 + 3 + 3
+    @test net.report["v1_to_v1"]["ignored_edge_type_columns"] == ["pop_descr"]
+    # The per-edge delay and weight keys of the files do not change the result: same as the plain files.
+    fx2 = write_glif_psc_network(mktempdir(); n_types = 6, classes = :by_base, variants = true)
+    plain = glif_import(fx2, JSON.parsefile(fx2.variables))
+    @test glif_synapse_list(net) == glif_synapse_list(plain)
+    # An entry that could change the dynamics (a plasticity-like key) still splits the group.
+    write_json(joinpath(dir, "components", "synaptic_models", "syn_v1_100.json"),
+               Dict("receptor_type" => glif_fixture_v1_port(1, 1), "tau_fac" => 100.0))
+    split_net = glif_import(fx, vars; weight_functions = rich)
+    @test split_net.report["v1_to_v1"]["edge_type_groups"] == 2
 end
 
 @testset "class merging: map, refusal of incompatible types" begin

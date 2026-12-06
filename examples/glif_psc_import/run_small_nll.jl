@@ -5,7 +5,7 @@
 #     julia --project=examples -t 8 examples/glif_psc_import/run_small_nll.jl <run_config.json> \
 #         [--vars vars.json] [--var NAME=VALUE ...] [--spikes POP=FILE ...] [--merge LABEL,LABEL=CLASS ...] \
 #         [--weight-function NAME=syn_weight ...] \
-#         [--threads 8] [--dt 0.25] [--duration 3000] [--trial 0] [--transient 500] [--radius 100] \
+#         [--threads 8] [--neurons-per-thread auto|N] [--dt 0.25] [--duration 3000] [--trial 0] [--transient 500] [--radius 100] \
 #         [--compile-ms 20] [--population v1] [--out dir] [--output run.json]
 #     julia --project=examples examples/glif_psc_import/run_small_nll.jl --smoke [--out dir]
 #
@@ -21,7 +21,9 @@
 #          know to the per-edge syn_weight (small_nll: weight_function_recurrent, _lgn, _bkg); an unmapped name is an error. Classes are the values of the
 #          node-type column `pop_name`. `--threads` must equal the Julia threads (`-t`); it is checked.
 #          Core neurons are those of `--population` with sqrt(x^2 + z^2) < `--radius` um (x, z from the
-#          node file; all neurons when the columns are missing). `--smoke` writes a synthetic fixture
+#          node file; all neurons when the columns are missing). `--neurons-per-thread auto|N`: SNNModels
+#          `set_optimal_neurons_per_thread!` (auto, the default when threads > 1) or `set_neurons_per_thread!(N)`. The library
+#          default is 0 = threading OFF; the value used is recorded as `neurons_per_thread` (see the notes in HANDOFF.md). `--smoke` writes a synthetic fixture
 #          (test/fixtures) and runs it.
 # Outputs: in `--out` (default: the current directory):
 #          `run_small_nll.json` (or `--output`): timers, peak RSS, counts, per-class median rates;
@@ -60,7 +62,7 @@ function parse_arguments(args)
                                "radius" => 100.0, "out" => pwd(), "population" => "v1", "compile-ms" => 20.0,
                                "vars" => Dict{String,Any}(), "spikes" => Dict{String,String}(),
                                "merge" => Dict{String,String}(), "weight-functions" => Dict{String,Symbol}(), "smoke" => false, "threads" => nothing,
-                               "output" => nothing, "config" => nothing)
+                               "output" => nothing, "neurons-per-thread" => nothing, "config" => nothing)
     i = 1
     while i <= length(args)
         arg = args[i]
@@ -90,6 +92,8 @@ function parse_arguments(args)
                 end
             elseif key in ("dt", "duration", "transient", "radius", "compile-ms")
                 options[key] = parse(Float64, value)
+            elseif key == "neurons-per-thread"
+                options[key] = value == "auto" ? "auto" : parse(Int, value)
             elseif key in ("trial", "threads")
                 options[key] = parse(Int, value)
             elseif haskey(options, key)
@@ -187,6 +191,17 @@ function main(args)
     result["build_seconds"] = @elapsed net = build_network(circuit; dt, spikes, merge_classes = options["merge"],
                                                  weight_functions = options["weight-functions"])
     result["rss_after_build_mib"] = proc_mib("VmRSS")
+    npt = options["neurons-per-thread"]
+    npt === nothing && (npt = Threads.nthreads() > 1 ? "auto" : 0)          # default: auto when threaded
+    if npt == "auto"
+        result["neurons_per_thread_tuning_seconds"] = @elapsed rows = SNNModels.set_optimal_neurons_per_thread!(net.model)
+        result["neurons_per_thread_tuning"] = [Dict(String(k) => v for (k, v) in pairs(r)) for r in rows]
+    else
+        SNNModels.set_neurons_per_thread!(npt)
+    end
+    result["neurons_per_thread_requested"] = string(npt)
+    result["neurons_per_thread"] = SNNModels.neurons_per_thread()
+    result["julia_threads"] = Threads.nthreads()
 
     # Counts.
     simulated = [key for key in keys(net.model.pop) if !(net.model.pop[key] isa SNNModels.Identity)]

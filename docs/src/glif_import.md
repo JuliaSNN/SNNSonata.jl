@@ -78,12 +78,13 @@ L4 excitatory labels merged give 19 populations.
 - Nothing is merged or dropped: several SONATA edges between one source and one target
   (the LGN pairs have two to four) stay separate synapses, repeated pairs too, and
   self-connections are kept (the report counts them).
-- Edge-type groups: the group of an edge is the signature of its edge type, namely the
-  synapse model, every entry of its dynamics file except `receptor_type`, and every column of
-  the edge-types table except the ids, node selectors, `delay`, `syn_weight`, `nsyns` and the
-  dynamics file name. Edge types of one population pair with different signatures go to
-  different objects (`...__g1`, `...__g2`); they are never merged. Only static synapse models
-  are accepted (a plastic model is an error).
+- Edge-type groups: the group of an edge is the signature of its edge type, namely the synapse model, the
+  entries of its dynamics file other than `receptor_type`, `delay`, `weight`, `syn_weight` and `nsyns` (per-edge
+  quantities, and the file name, do not split groups), and the plasticity-like columns of the edge-types table
+  (`tau_fac`, `U`, `Wmax`, ...). Other columns are metadata and are listed in the report
+  (`ignored_edge_type_columns`). Edge types of one population pair with different signatures go to different
+  objects (`...__g1`, `...__g2`); they are never merged. Only static synapse models are accepted (a plastic
+  model is an error). With a weight function mapped to `:syn_weight`, an `nsyns` other than 1 is an error.
 
 ## Inputs
 

@@ -92,7 +92,7 @@ end
     write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8, k_lgn = 6,
                            k_bkg = 2, n_types = 3, tstop = 200.0, dt = 0.25, seed = 1,
                            multapse = false, delay_dataset = false, classes = :per_type,
-                           variants = false, lgn_multi = false) -> NamedTuple
+                           variants = false, lgn_multi = false, rich_synaptic = false) -> NamedTuple
 
 Write the network and one run config under `dir`; `k_*` is the mean in-degree of every V1
 neuron from V1, LGN and background; `n_types` V1 node types (parameters cycle through the
@@ -103,14 +103,17 @@ plus 0, 0.25 or 0.5 ms), so that one block holds several delays. `multapse = tru
 `pop_name` class, so that they merge into one GLIF population; `variants = true` gives type `t`
 the neuron parameters of its base type shifted by `(t - 1) ÷ 3` (same kinetics, other parameter
 set). `lgn_multi = true` adds a second LGN edge type (other delay, same port) and 1 to 3 extra
-edges with other weights for a third of the LGN pairs (several SONATA edges per pair). Returns the
+edges with other weights for a third of the LGN pairs (several SONATA edges per pair). `rich_synaptic = true`
+writes one synaptic json file per v1 edge type, each with `receptor_type` and keys that differ between files
+but are irrelevant to a static synapse (`delay`, `weight`, `syn_weight`), and extra edge-types columns
+(`weight_function`, a descriptive `pop_descr`). Returns the
 paths (`config`, `variables`, `lgn_spikes`, `bkg_spikes`), the node type of every V1 row and
 the edge lists (`v1`, `lgn`, `bkg`: sources, targets, types, weights, nsyns, delays).
 """
 function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8, k_lgn = 6,
                                 k_bkg = 2, n_types = 3, tstop = 200.0, dt = 0.25, seed = 1, multapse = false,
                                 delay_dataset = false, classes = :per_type, variants = false,
-                                lgn_multi = false)
+                                lgn_multi = false, rich_synaptic = false)
     rng = Xoshiro(seed)
     net = joinpath(dir, "network")
     mkpath(net)
@@ -169,10 +172,21 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
     glif_fixture_write_edges(net, "bkg_v1_edges.h5", "bkg_to_v1", "bkg", "v1", bkg;
                              extra = Dict("nsyns" => bkg.nsyns), weight_type = Float32)
 
+    rich_file(a, b) = "syn_v1_$(glif_fixture_v1_edge_type(a, b, n_types)).json"
     write_lines(joinpath(net, "v1_v1_edge_types.csv"),
-                ["edge_type_id target_query source_query delay dynamics_params model_template";
-                 ["$(glif_fixture_v1_edge_type(a, b, n_types)) t$b t$a $(glif_fixture_v1_delay(a, b, n_types)) rec$(glif_fixture_v1_port(a, b)).json static_synapse"
+                ["edge_type_id target_query source_query delay dynamics_params model_template" * (rich_synaptic ? " weight_function pop_descr" : "");
+                 ["$(glif_fixture_v1_edge_type(a, b, n_types)) t$b t$a $(glif_fixture_v1_delay(a, b, n_types)) " *
+                  "$(rich_synaptic ? rich_file(a, b) : "rec$(glif_fixture_v1_port(a, b)).json") static_synapse" *
+                  (rich_synaptic ? " weight_function_recurrent d$(a)_$(b)" : "")
                   for a in 1:n_types for b in 1:n_types]])
+    if rich_synaptic
+        for a in 1:n_types, b in 1:n_types
+            id = glif_fixture_v1_edge_type(a, b, n_types)
+            write_json(joinpath(dir, "components", "synaptic_models", rich_file(a, b)),
+                       Dict("receptor_type" => glif_fixture_v1_port(a, b), "delay" => 0.5 + id / 100,
+                            "weight" => 3.0 + id, "syn_weight" => 7.0 - id / 10))
+        end
+    end
     write_lines(joinpath(net, "lgn_v1_edge_types.csv"),
                 ["edge_type_id target_query source_query delay dynamics_params model_template";
                  "100 * * $(GLIF_FIXTURE_LGN_EDGE_TYPE[2]) rec$(GLIF_FIXTURE_LGN_EDGE_TYPE[3]).json static_synapse";

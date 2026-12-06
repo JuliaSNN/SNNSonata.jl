@@ -86,6 +86,29 @@ From `run_small_nll.json` and `compare.json` of each job:
 - Do the synaptic dynamics files hold only `receptor_type`? Other keys split the edge type into extra objects
   (`__g2`) and are reported, they do not change the dynamics.
 
+## Edge-type groups and object count
+
+Edge types go to the same object when they differ only in file names and per-edge quantities: the grouping signature
+is the synapse model, the entries of the synaptic json other than `receptor_type`, `delay`, `weight`, `syn_weight`
+and `nsyns`, and plasticity-like table columns (`tau_fac`, `U`, `Wmax`, ...). Other table columns are metadata and
+are listed in the report (`ignored_edge_type_columns`). Expected after the fix: `edge_type_groups` = 1 and at most
+361 + 19 + 19 = 399 synapse objects. If `edge_type_groups` is still > 1, look at the report of the json keys that
+split (the warning names them) before anything else. With a weight function mapped to `:syn_weight`, an edge with
+`nsyns != 1` raises (it would be lost); `n_syns_` (trailing underscore, ignored by BMTK) != 1 is counted
+(`n_syns_not_one`) and warned.
+
+## Threading
+
+`neurons_per_thread` defaults to 0 in SNNModels (threading off, `src/utils/threading.jl:11`): `-t 8` alone runs the
+serial loops, so 1 and 8 threads give the same time and the same spikes. The run script has `--neurons-per-thread auto|N`
+(sbatch `NPT`; default auto when threads > 1, = `set_optimal_neurons_per_thread!`, which times candidates 128..2048 and off)
+and records the request, the value used, `julia_threads` and the tuning table in the JSON. Even when on, the delivery stays serial for an object when its target has
+one chunk (`threading.jl:249-251`, `multi_receptor_synapse.jl:249-252`) or the spike operations of the step are below
+`SYN_MIN_OPS = 8000` (`threading.jl:225`, `multi_receptor_synapse.jl:251,404`), per object. On a 19-class fixture
+(399 objects, 18,828 neurons, 4.2M edges, 24 loaded session threads) the tuner measured us/step: off 311, 2048 340,
+1024 362, 512 425, 256 435, 128 450: threading is slower at every setting and auto picks off. The delivery is serial
+per object (not a library patch); a speedup needs far larger objects or an unloaded node. Check the tuning table in the JSON.
+
 ## Known strictness risks for real data (not changed; where a real file could be rejected)
 
 - `src/build/synapses.jl:18,83-84`: edge `model_template` must be `snn:SpikingSynapse`, `static_synapse` or

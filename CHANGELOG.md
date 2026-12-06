@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- GLIF import: synapse objects are split only by dynamics-changing edge-type properties (model template, dynamics_params content without receptor_type/delay/weight/nsyns, plasticity columns); other edge-type columns are recorded and warned about once, not split on. `examples/glif_psc_import/run_small_nll.jl --neurons-per-thread auto|N` (sbatch `NPT`).
+
 Improvements.
 
 - `import_bmtk_config(config_path; dt, variables, merge_classes, class_column)` imports a BMTK/PointNet
