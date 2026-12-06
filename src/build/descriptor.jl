@@ -15,7 +15,8 @@
 
 Import rules of one node population: `model` (`"glif_psc_double_alpha"` or `"spike_source"`), `population_by`
 (node-type column that names the class populations), `merge` (label => class name), `parameters_from`
-(`"dynamics_params"`), `node_columns` (columns that must exist and are kept in the report).
+(`"dynamics_params"`), `node_columns` (columns that must exist and are kept in the report), `refractory_rounding`
+(`"round"`, the SNNModels count, or `"ceil"`, which shifts `t_ref` to `ceil(t_ref/dt) * dt`, the NEST step count).
 """
 struct NodeDescriptor
     model::String
@@ -23,6 +24,7 @@ struct NodeDescriptor
     merge::Dict{String,String}
     parameters_from::String
     node_columns::Vector{String}
+    refractory_rounding::String
 end
 
 """
@@ -117,10 +119,10 @@ end
 
 function _parse_node_descriptor(value, name)
     where = "nodes.$name"
-    t = _descriptor_table(value, where, ("model", "population_by", "merge", "parameters_from", "node_columns"), ("model",))
+    t = _descriptor_table(value, where, ("model", "population_by", "merge", "parameters_from", "node_columns", "refractory_rounding"), ("model",))
     model = _descriptor_string(t, "model", where; choices = _DESCRIPTOR_NODE_MODELS)
     if model == "spike_source"
-        extra = [k for k in ("population_by", "merge", "parameters_from", "node_columns") if haskey(t, k)]
+        extra = [k for k in ("population_by", "merge", "parameters_from", "node_columns", "refractory_rounding") if haskey(t, k)]
         isempty(extra) || throw(ArgumentError("descriptor: $where has model spike_source: the keys " *
                                               "$(join(extra, ", ")) apply to glif_psc_double_alpha only"))
     end
@@ -139,7 +141,8 @@ function _parse_node_descriptor(value, name)
     return NodeDescriptor(model, _descriptor_string(t, "population_by", where, "pop_name"), merge_map,
                           _descriptor_string(t, "parameters_from", where, "dynamics_params";
                                              choices = ("dynamics_params",)),
-                          _descriptor_strings(t, "node_columns", where, String[]))
+                          _descriptor_strings(t, "node_columns", where, String[]),
+                          _descriptor_string(t, "refractory_rounding", where, "round"; choices = ("round", "ceil")))
 end
 
 function _parse_edge_descriptor(value, name)

@@ -599,10 +599,10 @@ end
 # Descriptor text of the fixture. `merge` is the nodes.v1.merge text, `bkg_multiply` the nsyns rule of bkg_to_v1.
 # YAML anchors and merge keys are used on purpose.
 function glif_descriptor_text(; group_by = "[model_template]", merge = "{}", bkg_multiply = true,
-                              bkg_format = "sonata_spikes", ignore_v1 = "[weight_function_recurrent]")
+                              bkg_format = "sonata_spikes", ignore_v1 = "[weight_function_recurrent]", refractory = "round")
     return """
     nodes:
-      v1: {model: glif_psc_double_alpha, population_by: pop_name, merge: $merge, parameters_from: dynamics_params}
+      v1: {model: glif_psc_double_alpha, population_by: pop_name, merge: $merge, parameters_from: dynamics_params, refractory_rounding: $refractory}
       lgn: {model: spike_source}
       bkg: {model: spike_source}
     edges:
@@ -722,4 +722,67 @@ end
     err("nodes: {}", "edges")                                                                   # required top-level key
     err(replace(base, "inputs:\n  lgn: {format: sonata_spikes}" => "inputs:\n  v1: {format: sonata_spikes}"), "spike_source")
     @test throws_with(() -> read_descriptor(joinpath(mktempdir(), "missing.snn.yaml")), "not found")
+end
+
+@testset "refractory steps: NEST count, ceil option of the descriptor" begin
+    # NEST 3.6: Time(Time::ms(t_ref)).get_steps(): integer 1 us tics, ceil to steps. Expected counts by hand.
+    expected = Dict((2.0, 0.25) => 8, (2.1, 0.25) => 9, (2.4, 0.25) => 10, (3.0, 0.25) => 12,
+                    (2.0, 0.1) => 20, (2.1, 0.1) => 21, (2.4, 0.1) => 24, (3.0, 0.1) => 30)
+    for ((t, dt), n) in expected
+        @test SNNSonata.nest_refractory_steps(t, dt) == n
+        shifted = SNNSonata.nest_refractory_ms(t, dt)
+        @test shifted ≈ n * dt
+        # What SNNModels counts for the shifted value, in the Float32 of the parameter and of sim!.
+        nabs = SNNModels._glif_coeffs_values(100.0, 5.0, -70.0, -50.0, -70.0, Float32(shifted), 0.0, 0.0, 0.0, 0.0, 0.0,
+                                             0.0, false, false, Float32(dt), Float32).nabs
+        @test nabs == n
+    end
+    # Float edge cases: 2.1/0.3 = 7.000000000000001 (a floating-point ceil gives 8, NEST 7); 8.0000001 and 7.9999999 steps.
+    @test ceil(2.1 / 0.3) == 8 && SNNSonata.nest_refractory_steps(2.1, 0.3) == 7
+    @test SNNSonata.nest_refractory_steps(2.7, 0.3) == 9
+    @test SNNSonata.nest_refractory_steps(2.0000001, 0.25) == 8
+    @test SNNSonata.nest_refractory_steps(1.9999999, 0.25) == 8
+
+    # Importer: default keeps t_ref and warns; `refractory_rounding: ceil` shifts it and the warning is gone.
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 3, classes = :by_base, variants = false)
+    vars = JSON.parsefile(fx.variables)
+    circuit = read_circuit(fx.config; variables = vars)
+    d_round = joinpath(mktempdir(), "r.snn.yaml"); write(d_round, glif_descriptor_text(ignore_v1 = "[]"))
+    d_ceil = joinpath(mktempdir(), "c.snn.yaml"); write(d_ceil, glif_descriptor_text(ignore_v1 = "[]", refractory = "ceil"))
+    logger = Test.TestLogger()
+    plain = Base.CoreLogging.with_logger(() -> build_network(circuit; descriptor = d_round, dt = 0.3), logger)
+    @test any(r -> occursin("ceil(t_ref/dt)", string(r.message)) && occursin("refractory_rounding", string(r.message)), logger.logs)
+    logger = Test.TestLogger()
+    shifted = Base.CoreLogging.with_logger(() -> build_network(circuit; descriptor = d_ceil, dt = 0.3), logger)
+    @test !any(r -> occursin("ceil(t_ref/dt)", string(r.message)), logger.logs)
+    at(x, i) = x isa AbstractVector ? x[i] : x
+    for key in (:class1, :class2, :class3)
+        t_nominal = Float64(at(plain.model.pop[key].param.t_ref, 1))
+        t_shifted = Float64(at(shifted.model.pop[key].param.t_ref, 1))
+        @test t_shifted ≈ SNNSonata.nest_refractory_ms(t_nominal, 0.3) atol = 1e-5
+        @test round(Int, t_shifted / 0.3) == SNNSonata.nest_refractory_steps(t_nominal, 0.3)
+    end
+    # Only glif nodes take the key; a bad value is an error.
+    text = glif_descriptor_text(refractory = "floor")
+    @test throws_with(() -> SNNSonata.parse_descriptor(SNNSonata.YAML.load(text)), "refractory_rounding")
+end
+
+@testset "run script: single-thread auto tuning is skipped, JSON has no NaN" begin
+    script = joinpath(@__DIR__, "..", "examples", "glif_psc_import", "run_small_nll.jl")
+    m = Module(:SmallNll)
+    Core.eval(m, :(const SMALL_NLL_NO_MAIN = true))
+    Base.include(m, script)
+    # One thread: no tuning (the tuner would return NaN), threading off, recorded.
+    result = Dict{String,Any}()
+    net = glif_import()
+    SNNModels.set_neurons_per_thread!(512)
+    m.apply_neurons_per_thread!(result, net.model, "auto", 1)
+    @test result["neurons_per_thread_tuning"] == "skipped: single thread"
+    @test SNNModels.neurons_per_thread() == 0
+    # The tuner's own single-thread table has NaN: the writer turns it into null.
+    table = Dict("rows" => [Dict("us_per_step" => NaN, "speedup" => Inf, "n" => 1)], "x" => NaN32)
+    text = JSON.json(m.json_safe(table))
+    @test occursin("\"us_per_step\":null", text) && occursin("\"speedup\":null", text) && occursin("\"x\":null", text)
+    SNNModels.set_neurons_per_thread!(0)
 end

@@ -74,7 +74,9 @@ function _build_populations(circuit, templates::AbstractDict, dt::Float64,
                             rules::_GlifRules = _GlifRules(nothing, Dict{String,Symbol}()))
     built = _empty_population_build()
     options = (merge = Dict{String,String}(string(k) => string(v) for (k, v) in merge_classes),
-               column = String(class_column))
+               column = String(class_column), dt = dt,
+               refractory = rules.descriptor === nothing ? Dict{String,Symbol}() :
+                            Dict(n => Symbol(d.refractory_rounding) for (n, d) in rules.descriptor.nodes))
     for name in sort!(collect(keys(circuit.nodes)))
         pop = circuit.nodes[name]
         _check_fits_int32(length(pop.node_id), "nodes of population $name")
@@ -95,7 +97,8 @@ function _warn_refractory(built, dt::Real)
     values = sort!(unique(last.(built.refractory)))
     @warn "$(length(built.refractory)) GLIF populations have t_ref that is not a multiple of " *
           "dt = $dt ms (t_ref in ms: $(join(values, ", "))): NEST counts ceil(t_ref/dt) refractory " *
-          "steps, SNNModels round(t_ref/dt)"
+          "steps, SNNModels round(t_ref/dt); set nodes.<population>.refractory_rounding: ceil in the descriptor " *
+          "to shift t_ref to the NEST step count"
     return nothing
 end
 
@@ -271,7 +274,8 @@ function _add_glif_classes!(built, pop, circuit, type_ids, n_types, options)
             params = dynamics_file === nothing ? Dict{String,Any}() :
                      _read_json(_dynamics_path(circuit, dynamics_file, pop))
             merge!(params, _per_node_parameters(pop, type_rows))
-            push!(specs, _glif_type_spec(params, where))
+            push!(specs, _glif_type_spec(params, where; refractory = get(options.refractory, pop.name, :round),
+                                         dt = options.dt))
             push!(labels, string(type_id))
         end
         built.glif[key] = _GlifPending(pop.name, rows, specs, labels, index, n_ports(first(specs)))
@@ -299,7 +303,7 @@ function _construct_glif_populations!(built, circuit, dt, v_init, rules)
         built.populations[key] = neurons
         for spec in pending.specs
             t_ref = Float64(spec.param.t_ref)
-            nest_steps = cld(round(Int, t_ref / 0.001), max(1, round(Int, dt / 0.001)))
+            nest_steps = nest_refractory_steps(t_ref, dt)
             nest_steps == round(Int, t_ref / dt) || push!(built.refractory, (key, t_ref))
         end
     end

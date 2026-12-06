@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- GLIF import: descriptor key `nodes.<pop>.refractory_rounding: round|ceil` (`ceil` shifts `t_ref` to the NEST refractory step count; `nest_refractory_steps` follows NEST integer tic arithmetic). Run script: single-thread `neurons_per_thread: auto` skips the tuner (its table is NaN); JSON writers turn NaN/Inf into null.
 - GLIF import: YAML import descriptor `<circuit>.snn.yaml` (`read_descriptor`, `find_descriptor`, `build_network(...; descriptor)`, `read_spikes(...; layout)`): one place for class merge, receptor, weight, delay, grouping whitelist (`group_by`), ignored weight functions, spike formats, `dt`, `neurons_per_thread`; strict schema; replaces the column-signature rule; `examples/glif_psc_import/small_nll.snn.yaml`. Adds the dependency YAML.jl.
 - GLIF import: synapse objects are split only by dynamics-changing edge-type properties (model template, dynamics_params content without receptor_type/delay/weight/nsyns, plasticity columns); other edge-type columns are recorded and warned about once, not split on. `examples/glif_psc_import/run_small_nll.jl --neurons-per-thread auto|N` (sbatch `NPT`).
 

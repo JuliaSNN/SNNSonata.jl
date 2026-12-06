@@ -127,6 +127,12 @@ end
 
 with_trial(text, trial) = replace(String(text), "{trial}" => string(trial))
 
+# JSON has no NaN or Inf: non-finite numbers become null, recursively.
+json_safe(x::AbstractFloat) = isfinite(x) ? x : nothing
+json_safe(x::AbstractDict) = Dict(k => json_safe(v) for (k, v) in x)
+json_safe(x::AbstractVector) = [json_safe(v) for v in x]
+json_safe(x) = x
+
 # ---------------------------------------------------------------------------------------
 # Process memory (Linux)
 # ---------------------------------------------------------------------------------------
@@ -168,6 +174,21 @@ function core_flags(circuit, population, radius)
         core[i] = hypot(group["x"][j], group["z"][j]) < radius
     end
     return Dict(id => c for (id, c) in zip(pop.node_id, core))
+end
+
+# Set `neurons_per_thread` of SNNModels: `"auto"` tunes it (skipped with one thread, where nothing can be measured and
+# the tuner's table is NaN), an integer sets it. Fills `result`.
+function apply_neurons_per_thread!(result, model, npt, nthreads)
+    if npt == "auto" && nthreads == 1
+        SNNModels.set_neurons_per_thread!(0)
+        result["neurons_per_thread_tuning"] = "skipped: single thread"
+    elseif npt == "auto"
+        result["neurons_per_thread_tuning_seconds"] = @elapsed rows = SNNModels.set_optimal_neurons_per_thread!(model)
+        result["neurons_per_thread_tuning"] = [Dict(String(k) => v for (k, v) in pairs(r)) for r in rows]
+    else
+        SNNModels.set_neurons_per_thread!(npt)
+    end
+    return result
 end
 
 # ---------------------------------------------------------------------------------------
@@ -223,12 +244,7 @@ function main(args)
     npt === nothing && descriptor !== nothing && descriptor.neurons_per_thread !== nothing &&
         (npt = descriptor.neurons_per_thread === :auto ? "auto" : descriptor.neurons_per_thread)
     npt === nothing && (npt = Threads.nthreads() > 1 ? "auto" : 0)          # default: auto when threaded
-    if npt == "auto"
-        result["neurons_per_thread_tuning_seconds"] = @elapsed rows = SNNModels.set_optimal_neurons_per_thread!(net.model)
-        result["neurons_per_thread_tuning"] = [Dict(String(k) => v for (k, v) in pairs(r)) for r in rows]
-    else
-        SNNModels.set_neurons_per_thread!(npt)
-    end
+    apply_neurons_per_thread!(result, net.model, npt, nthreads)
     result["neurons_per_thread_requested"] = string(npt)
     result["neurons_per_thread"] = SNNModels.neurons_per_thread()
     result["julia_threads"] = Threads.nthreads()
@@ -304,10 +320,10 @@ function main(args)
 
     output = something(options["output"], joinpath(out, "run_small_nll.json"))
     open(output, "w") do io
-        JSON.print(io, result, 2)
+        JSON.print(io, json_safe(result), 2)
     end
-    println(JSON.json(Dict(k => v for (k, v) in result if k != "edge_report")))
+    println(JSON.json(json_safe(Dict(k => v for (k, v) in result if k != "edge_report"))))
     return result
 end
 
-main(ARGS)
+isdefined(@__MODULE__, :SMALL_NLL_NO_MAIN) || main(ARGS)      # tests define SMALL_NLL_NO_MAIN

@@ -106,6 +106,7 @@ nodes:
     merge: {L4_Exc: [e4Nr5a1, e4Rorb, e4Scnn1a, e4other]}   # class: [labels]
     parameters_from: dynamics_params
     node_columns: [x, z]                              # must exist in the node population
+    refractory_rounding: ceil                         # round (default) | ceil, see "Known differences from NEST"
   lgn: {model: spike_source}
 edges:
   v1_to_v1: &glif_edges
@@ -149,8 +150,16 @@ times are Float32 in SNNModels.
 
 - Synaptic input enters the membrane as the mean over the step, NEST uses exact
   propagators; the difference is of order `(dt/tau)^2`.
-- The refractory period is `round(t_ref/dt)` steps in SNNModels and `ceil(t_ref/dt)` in
-  NEST (a warning is given when they differ).
+- The refractory period is `round(t_ref/dt)` steps in SNNModels. NEST 3.6 sets the counter to
+  `Time(Time::ms(t_ref)).get_steps()` (`glif_psc_double_alpha.cpp:511`): `t_ref` becomes integer 1 us tics,
+  `floor(t_ref*1000 + 0.5)`, and the steps are the tics over the tics of a step, rounded up (`nest_time.h:307,521`),
+  so `ceil(t_ref/dt)` in exact integer arithmetic (`2.1/0.3` is 7 steps in NEST, not the 8 of a floating-point `ceil`, because the quotient is 7.000000000000001). The
+  import warns when the two counts differ. `nodes.<pop>.refractory_rounding: ceil` in the descriptor shifts `t_ref` to
+  `ceil_NEST(t_ref/dt) * dt` so that SNNModels counts exactly the NEST steps. Side effect: NEST also uses the nominal
+  `t_ref` in the decay of the after-spike currents and thresholds over the refractory period
+  (`exp(-k t_ref)`, `glif_psc_double_alpha.cpp:436,448`); SNNModels uses the same `t_ref` for that decay, so the shift
+  changes that factor by `exp(-k * shift)`, with `shift < dt` (for `k = 0.1`/ms and `dt = 0.25` at most 2.5 %). The
+  shift is computed for the build `dt`; running `sim!` with another `dt` loses it.
 - State is Float32; the clock accumulates `dt` in Float32, so a spike time exactly on the
   grid can fall one step late at some `dt`.
 - No plasticity, no noise.

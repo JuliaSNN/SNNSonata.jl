@@ -104,6 +104,13 @@ dynamics_params is not in group_by", add `dynamics_params` to `group_by` only if
 ignored by BMTK) != 1 is counted (`n_syns_not_one`) and warned. Please report the object count, the warnings and
 `edge_type_groups` from the run.
 
+## Refractory period
+
+`small_nll.snn.yaml` sets `nodes.v1.refractory_rounding: ceil`: NEST counts `ceil(t_ref/dt)` refractory steps (integer
+us tics), SNNModels `round(t_ref/dt)`, so the importer shifts each `t_ref` to `ceil_NEST(t_ref/dt)*dt` (no warning then).
+The decay of the after-spike currents over the refractory period uses the shifted value (factor `exp(-k*shift)`, shift <
+dt) while NEST uses the nominal one; see "Known differences from NEST" in `docs/src/glif_import.md`.
+
 ## Threading
 
 `neurons_per_thread` defaults to 0 in SNNModels (threading off, `src/utils/threading.jl:11`): `-t 8` alone runs the

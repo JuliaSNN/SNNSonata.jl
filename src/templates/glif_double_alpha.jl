@@ -69,14 +69,40 @@ function _number_vector(value, name::AbstractString, where)
 end
 
 """
-    _glif_type_spec(params, where) -> GlifTypeSpec
+    nest_refractory_steps(t_ref_ms, dt_ms) -> Int
+
+Refractory steps of NEST `glif_psc_double_alpha` (3.6: `Time(Time::ms(t_ref)).get_steps()`): `t_ref` becomes an integer
+number of 1 us tics, `floor(t_ref * 1000 + 0.5)` (`Time::ms`, `nest_time.h:307`), and the steps are the tics divided by
+the tics of a step, rounded up (`get_steps`, `nest_time.h:521`). The tic arithmetic is integer, so a `t_ref/dt` of
+8.0000001 or 7.9999999 gives 8.
+"""
+function nest_refractory_steps(t_ref_ms::Real, dt_ms::Real)
+    tics = floor(Int, t_ref_ms * 1000 + 0.5)
+    per_step = max(1, floor(Int, dt_ms * 1000 + 0.5))
+    return cld(tics, per_step)
+end
+
+"""
+    nest_refractory_ms(t_ref_ms, dt_ms) -> Float64
+
+`t_ref` moved to `nest_refractory_steps(t_ref, dt) * dt`: SNNModels counts `round(Int, t_ref / dt)` refractory steps,
+which for this value is exactly the NEST count (the quotient is within float error of an integer, far from a half).
+"""
+nest_refractory_ms(t_ref_ms::Real, dt_ms::Real) = nest_refractory_steps(t_ref_ms, dt_ms) * Float64(dt_ms)
+
+"""
+    _glif_type_spec(params, where; refractory = :round, dt = 0.0) -> GlifTypeSpec
 
 Parse the dynamics parameters `params` (`String` keys) of one node type. The model level is
 chosen by the three NEST flags (`after_spike_currents`, ...), all false when absent, as in
 NEST. The receptor arrays must have equal length and positive entries (NEST `BadProperty`
 otherwise).
 """
-function _glif_type_spec(params::AbstractDict, where::AbstractString)
+function _glif_type_spec(params::AbstractDict, where::AbstractString; refractory::Symbol = :round, dt::Real = 0.0)
+    if refractory === :ceil
+        t_ref = get(params, "t_ref", 3.75)                                  # NEST default
+        t_ref isa Real && (params = merge(Dict{String,Any}(params), Dict{String,Any}("t_ref" => nest_refractory_ms(t_ref, dt))))
+    end
     tau_fast = _number_vector(get(params, "tau_syn_fast", _GLIF_DEFAULT_TAU_FAST), "tau_syn_fast", where)
     tau_slow = _number_vector(get(params, "tau_syn_slow", _GLIF_DEFAULT_TAU_SLOW), "tau_syn_slow", where)
     amp_slow = _number_vector(get(params, "amp_slow", _GLIF_DEFAULT_AMP_SLOW), "amp_slow", where)

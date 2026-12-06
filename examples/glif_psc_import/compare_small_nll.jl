@@ -23,6 +23,12 @@ using JSON
 using Statistics
 using Printf
 
+# JSON has no NaN or Inf: non-finite numbers become null, recursively.
+json_safe(x::AbstractFloat) = isfinite(x) ? x : nothing
+json_safe(x::AbstractDict) = Dict(k => json_safe(v) for (k, v) in x)
+json_safe(x::AbstractVector) = [json_safe(v) for v in x]
+json_safe(x) = x
+
 # Average ranks (ties share the mean rank).
 function ranks(x::AbstractVector{<:Real})
     order = sortperm(x)
@@ -102,7 +108,7 @@ function main(args)
     result["per_class"] = table
 
     output = get(options, "output", joinpath(run_dir, "compare.json"))
-    open(io -> JSON.print(io, result, 2), output, "w")
+    open(io -> JSON.print(io, json_safe(result), 2), output, "w")
     @printf("Spearman of per-neuron rates (core, %d neurons): %.4f  (criterion >= 0.9: %s)\n", count(core), rho,
             rho >= 0.9 ? "MATCH" : "NO MATCH")
     @printf("mean rate core: SNN %.3f Hz, NEST %.3f Hz; median: SNN %.3f Hz, NEST %.3f Hz\n",
