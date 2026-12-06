@@ -59,6 +59,11 @@ L4 excitatory labels merged give 19 populations.
 - Weight: `nsyns * syn_weight` (signed), with `nsyns` from the `nsyns` dataset or an
   edge-type column named exactly `nsyns` (the dataset wins), otherwise 1. A column
   `n_syns_` is ignored (and noted in the report), as in BMTK.
+- Precedence and weight functions: the per-edge `syn_weight` dataset wins over a `syn_weight` column of the
+  edge-types table (which is used only for edges without the dataset). The `weight_function` of an edge type
+  must be a built-in (`default_weight_fnc`, `set_syn_weight`, `wmax`: `syn_weight * nsyns`) or mapped with
+  `weight_functions = Dict("weight_function_bkg" => :syn_weight)` (the per-edge `syn_weight` alone; `:syn_weight_nsyns`
+  for the product); any other name is an error that says so.
 - Receptor: `receptor_type` of the edge type's dynamics file, an integer between 1 and the
   number of ports of the target class (it is the index of the port; the presynaptic group
   behind a port is a property of the data and differs between target classes).

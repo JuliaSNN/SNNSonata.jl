@@ -252,6 +252,42 @@ end
     @test throws_with(() -> glif_import(fx, vars), "stdp_synapse")
 end
 
+@testset "weight functions: explicit mapping, per-edge syn_weight beats the type column" begin
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 3)
+    vars = JSON.parsefile(fx.variables)
+    # The real small_nll files: a weight_function name BMTK does not know and a syn_weight column in the
+    # edge-types table that differs from the per-edge dataset.
+    csv(name, wf) = write_lines(joinpath(dir, "network", "bkg_v1_edge_types.csv"),
+                                ["edge_type_id target_query source_query delay dynamics_params model_template weight_function syn_weight",
+                                 "100 * * 1.0 rec1.json static_synapse $wf 9.8125"])
+    bkg_weights(net) = sort!([f[5] for f in glif_synapse_list(net) if f[1] == "bkg_to_v1"])
+    per_edge = sort!(Float32.(fx.bkg.weights))
+    with_nsyns = sort!(Float32.(Float64.(Float32.(fx.bkg.weights)) .* fx.bkg.nsyns))
+
+    csv("x", "weight_function_bkg")
+    err = try; glif_import(fx, vars); nothing; catch e; e; end
+    @test err isa ArgumentError && occursin("weight_function_bkg", err.msg) &&
+          occursin("weight_functions = Dict(\"weight_function_bkg\" => :syn_weight)", err.msg)
+    # Mapped to the per-edge syn_weight: no nsyns factor, the dataset wins over the type column 9.8125.
+    net = glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :syn_weight))
+    @test bkg_weights(net) == per_edge && !any(==(9.8125f0), bkg_weights(net))
+    # Mapped to the product, and the built-in names mean the product.
+    @test bkg_weights(glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :syn_weight_nsyns))) == with_nsyns
+    csv("x", "default_weight_fnc")
+    @test bkg_weights(glif_import(fx, vars)) == with_nsyns
+    # An unknown rule symbol is refused.
+    csv("x", "weight_function_bkg")
+    @test throws_with(() -> glif_import(fx, vars; weight_functions = Dict("weight_function_bkg" => :nsyns)), "must be one of")
+
+    # Precedence on a hand-built population: the dataset of the edge's group, else the type column.
+    pop = SNNSonata.EdgePopulation("e", "a", "b", [0, 1, 2], [0, 0, 0], [1, 1, 1], [0, 0, 1], [0, 1, 0],
+                                   Dict(0 => Dict{String,Vector}("syn_weight" => [2.5, -3.0])),
+                                   Dict(1 => Dict("syn_weight" => "9.8125")))
+    number = SNNSonata._edge_number(pop, "syn_weight")
+    @test [SNNSonata._edge_value(number, pop, e) for e in 1:3] == [2.5, -3.0, 9.8125]   # group 1 has no dataset
+end
+
 @testset "class merging: map, refusal of incompatible types" begin
     dir = mktempdir()
     fx = write_glif_psc_network(dir; n_types = 4, classes = :per_type, variants = true, n_v1 = 40)

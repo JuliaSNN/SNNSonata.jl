@@ -1,15 +1,16 @@
 #!/bin/bash
 # Run the SNNModels import of the BMTK network small_nll (19 GLIF populations) and compare it with NEST.
 #
-# One-time setup (login node; the only place that needs the proxy, for downloads):
+# One-time setup. Downloads need the proxy, so they run on the login node; but Pkg on the login node with a
+# multi-target JULIA_CPU_TARGET times out: only fetch there, and warm (precompile) the depot on a compute node.
 #     module load proxy
 #     export JULIA_DEPOT_PATH=<shared depot, e.g. /network/iss/bacci/users/$USER/.julia_snnsonata>
-#     export JULIA_CPU_TARGET="sandybridge;haswell,clone_all"     # the login and compute CPUs differ
+#     export JULIAUP_CHANNEL=1.12
 #     cd <SNNSonata checkout, branch feat/glif-psc-merged>
-#     julia --project=examples -e 'using Pkg; Pkg.develop([PackageSpec(path="."), PackageSpec(path="<SNNModels clone>")]); Pkg.instantiate()'
+#     julia --project=examples -e 'using Pkg; Pkg.develop([PackageSpec(path="."), PackageSpec(path="<SNNModels clone>")]); Pkg.instantiate()'     # without JULIA_CPU_TARGET
 #     (the SNNModels clone must be on branch feat/glif-network-support, or a release that contains it:
 #      DoubleAlphaCurrentSynapse, Indexed GLIF parameters and the multi-receptor SpikingSynapse.)
-#     srun -p compute -c 4 --mem=16G -t 00:30:00 julia --project=examples -e 'using Pkg; Pkg.precompile()'
+#     srun -p compute -c 4 --mem=16G -t 00:30:00 julia --project=examples -e 'using Pkg; Pkg.precompile()'   # warm the depot on a compute node
 # The jobs below do not load the proxy: they only read the depot and the network files.
 #
 # Submit (one job per thread count; stagger by a minute so that the depot is not precompiled twice):
@@ -23,9 +24,10 @@
 # Environment: SMALL_NLL_CONFIG (required), SMALL_NLL_VARS, SPIKE_ARGS (extra `--spikes POP=FILE` options, one
 #          string; the text {trial} is replaced), NEST_SPIKES, TRIAL (default 0), DT (default 0.25), DURATION (ms,
 #          default: run.tstop of the config), MERGE (default: the four L4 excitatory labels into L4_Exc; set to
-#          "none" for no merge), OUT_ROOT (default ./small_nll_runs), JULIA_DEPOT_PATH.
+#          "none" for no merge), WEIGHT_FUNCTIONS (default: the three small_nll names, mapped to syn_weight), JULIAUP_CHANNEL (default 1.12), OUT_ROOT (default ./small_nll_runs), JULIA_DEPOT_PATH.
 # Outputs: $OUT_ROOT/<jobid>_c<cpus>/{run_small_nll.json,rates.tsv,spikes_core.h5,spikes_all.h5,compare.json};
-#          logs in ./logs/.
+#          logs in ./logs/ of the submit directory (git-ignored: submit from a directory outside the checkout
+#          if you prefer).
 
 #SBATCH --job-name=small_nll_snn
 #SBATCH --partition=compute
@@ -50,11 +52,15 @@ OUT="${OUT_ROOT:-$REPO/small_nll_runs}/${SLURM_JOB_ID:-local}_c${THREADS}"
 TRIAL="${TRIAL:-0}"
 MERGE_DEFAULT="e4Nr5a1,e4Rorb,e4Scnn1a,e4other=L4_Exc"
 MERGE="${MERGE:-$MERGE_DEFAULT}"
+# small_nll: the three weight functions of the Allen run_pointnet.py return the per-edge syn_weight.
+WEIGHT_FUNCTIONS="${WEIGHT_FUNCTIONS:-weight_function_recurrent weight_function_lgn weight_function_bkg}"
+export JULIAUP_CHANNEL="${JULIAUP_CHANNEL:-1.12}"      # the cluster juliaup default is 1.13.2
 
 ARGS=("$SMALL_NLL_CONFIG" --threads "$THREADS" --dt "${DT:-0.25}" --trial "$TRIAL" --out "$OUT")
 [[ -n "${DURATION:-}" ]] && ARGS+=(--duration "$DURATION")
 [[ -n "${SMALL_NLL_VARS:-}" ]] && ARGS+=(--vars "$SMALL_NLL_VARS")
 [[ "$MERGE" != "none" ]] && ARGS+=(--merge "$MERGE")
+for name in $WEIGHT_FUNCTIONS; do ARGS+=(--weight-function "$name=syn_weight"); done
 if [[ -n "${SPIKE_ARGS:-}" ]]; then
     # shellcheck disable=SC2206
     ARGS+=($SPIKE_ARGS)

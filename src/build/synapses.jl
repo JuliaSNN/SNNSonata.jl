@@ -30,12 +30,13 @@ const _RECEPTOR_NAME = r"\A[A-Za-z0-9_]+\z"
 
 Build every edge population of `circuit` (sorted by name) as static `SpikingSynapse`s.
 """
-function _build_synapses(circuit, built, dt::Float64, default_delay::Float64)
+function _build_synapses(circuit, built, dt::Float64, default_delay::Float64,
+                         weight_functions::AbstractDict = Dict{String,Symbol}())
     synapses = Dict{Symbol,Any}()
     for name in sort!(collect(keys(circuit.edges)))
         edges = circuit.edges[name]
         part = _targets_glif(built, edges) ?
-               _build_glif_edge_population(circuit, edges, built, dt, default_delay) :
+               _build_glif_edge_population(circuit, edges, built, dt, default_delay, weight_functions) :
                _build_edge_population(circuit, edges, built, default_delay)
         merge!(synapses, part)
     end

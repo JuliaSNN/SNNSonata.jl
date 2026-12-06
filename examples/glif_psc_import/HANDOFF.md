@@ -36,10 +36,22 @@ refused.
 
 ## Setup (once)
 
-Follow the header of `examples/glif_psc_import/run_small_nll.sbatch` (proxy only on the login node, depot on shared
-storage with `JULIA_CPU_TARGET="sandybridge;haswell,clone_all"`, precompile on a compute node). Copy both
+Follow the header of `examples/glif_psc_import/run_small_nll.sbatch`. Proxy only on the login node, and only to
+fetch: Pkg on the login node with a multi-target `JULIA_CPU_TARGET` times out, so warm the depot on a compute node
+first (`srun -p compute ... Pkg.precompile()`). Use Julia 1.12 (`JULIAUP_CHANNEL=1.12`; the cluster default is 1.13.2,
+the sbatch sets it). Logs go to `logs/` of the submit directory (git-ignored). Copy both
 repositories to ICM (they are not pushed): SNNSonata on `feat/glif-psc-merged` and SNNModels on
 `feat/glif-network-support`, and `Pkg.develop` both in `examples/`.
+
+## Weight functions of small_nll
+
+The edge types carry `weight_function_recurrent`, `weight_function_lgn`, `weight_function_bkg`. In the Allen
+`run_pointnet.py` they return the per-edge `syn_weight` (no `nsyns` factor, sign kept; NEST weight equals the h5
+`/0/syn_weight` in 300/300 edges). The importer refuses unknown names unless they are mapped explicitly:
+`weight_functions = Dict("weight_function_bkg" => :syn_weight)` (script flag `--weight-function NAME=syn_weight`,
+repeatable; the sbatch passes the three names by default, `WEIGHT_FUNCTIONS` overrides). The per-edge `syn_weight`
+dataset always overrides a `syn_weight` column of the edge-types table (the bkg table has one, 9.8125, 13.25, ...);
+the column is used only for edges without the dataset.
 
 ## What to run
 
@@ -73,3 +85,20 @@ From `run_small_nll.json` and `compare.json` of each job:
   labels exactly `e4Nr5a1`, `e4Rorb`, `e4Scnn1a`, `e4other`? Otherwise change `MERGE` in the sbatch environment.
 - Do the synaptic dynamics files hold only `receptor_type`? Other keys split the edge type into extra objects
   (`__g2`) and are reported, they do not change the dynamics.
+
+## Known strictness risks for real data (not changed; where a real file could be rejected)
+
+- `src/build/synapses.jl:18,83-84`: edge `model_template` must be `snn:SpikingSynapse`, `static_synapse` or
+  `nest:static_synapse` (or absent); any other name (a `static_synapse_hom_w` style name) raises.
+- `src/build/inputs.jl:77-83`: every entry of the config `inputs` must be `input_type = "spikes"` with module
+  `sonata`, `h5` or `hdf5`, even entries that a `spikes` override would replace; an extra input of another type
+  (current clamp, movie) raises.
+- `src/build/populations.jl:341-356` (`_per_node_parameters`, used for GLIF at line 273): a per-node HDF5 dataset
+  `dynamics_params/<p>` that varies within one node type raises (the class table takes one set per node type).
+- `src/build/populations.jl:49-50`: `model_type` must be `point_neuron`, `point_process` or `virtual`.
+- `src/build/glif_synapses.jl:106-117`: every edge type needs a `dynamics_params` file with an integer
+  `receptor_type >= 1`; other keys of that file are not interpreted, they split the edge type into a separate object.
+- `src/templates/glif_double_alpha.jl` (`_glif_type_spec`): non-numeric or non-finite entries in the receptor
+  arrays and `glif_parameter_from_nest` validation (e.g. `V_reset >= V_th`) raise.
+- The non-GLIF (IF) edge path (`src/build/synapses.jl:_build_edge_population`) does not look at `weight_function`
+  at all (silent acceptance, the opposite risk).

@@ -4,6 +4,7 @@
 # Run (one process; Julia threads are fixed at start: `-t N`, see run_small_nll.sbatch):
 #     julia --project=examples -t 8 examples/glif_psc_import/run_small_nll.jl <run_config.json> \
 #         [--vars vars.json] [--var NAME=VALUE ...] [--spikes POP=FILE ...] [--merge LABEL,LABEL=CLASS ...] \
+#         [--weight-function NAME=syn_weight ...] \
 #         [--threads 8] [--dt 0.25] [--duration 3000] [--trial 0] [--transient 500] [--radius 100] \
 #         [--compile-ms 20] [--population v1] [--out dir] [--output run.json]
 #     julia --project=examples examples/glif_psc_import/run_small_nll.jl --smoke [--out dir]
@@ -15,7 +16,9 @@
 #          the trial's LGN and background files are not those named by the config). The text
 #          `{trial}` in any `--var`, `--spikes` value is replaced by `--trial`. `--merge` (repeatable)
 #          relabels node-type classes: `--merge e4Nr5a1,e4Rorb,e4Scnn1a,e4other=L4_Exc` makes the four
-#          L4 excitatory labels one class (19 populations for small_nll). Classes are the values of the
+#          L4 excitatory labels one class (19 populations for small_nll). `--weight-function NAME=syn_weight`
+#          (repeatable; `syn_weight_nsyns` for the product) maps an edge-type `weight_function` that BMTK does not
+#          know to the per-edge syn_weight (small_nll: weight_function_recurrent, _lgn, _bkg); an unmapped name is an error. Classes are the values of the
 #          node-type column `pop_name`. `--threads` must equal the Julia threads (`-t`); it is checked.
 #          Core neurons are those of `--population` with sqrt(x^2 + z^2) < `--radius` um (x, z from the
 #          node file; all neurons when the columns are missing). `--smoke` writes a synthetic fixture
@@ -56,7 +59,7 @@ function parse_arguments(args)
     options = Dict{String,Any}("dt" => 0.25, "duration" => nothing, "trial" => 0, "transient" => 500.0,
                                "radius" => 100.0, "out" => pwd(), "population" => "v1", "compile-ms" => 20.0,
                                "vars" => Dict{String,Any}(), "spikes" => Dict{String,String}(),
-                               "merge" => Dict{String,String}(), "smoke" => false, "threads" => nothing,
+                               "merge" => Dict{String,String}(), "weight-functions" => Dict{String,Symbol}(), "smoke" => false, "threads" => nothing,
                                "output" => nothing, "config" => nothing)
     i = 1
     while i <= length(args)
@@ -77,6 +80,9 @@ function parse_arguments(args)
             elseif key == "spikes"
                 name, text = split(value, "="; limit = 2)
                 options["spikes"][String(name)] = String(text)
+            elseif key == "weight-function"
+                name, mode = split(value, "="; limit = 2)
+                options["weight-functions"][String(name)] = Symbol(mode)
             elseif key == "merge"
                 labels, class = split(value, "="; limit = 2)
                 for label in split(labels, ",")
@@ -178,7 +184,8 @@ function main(args)
     spikes = isempty(options["spikes"]) ? nothing :
              Dict{String,PopulationSpikes}(pop => read_spikes(with_trial(file, trial); population = pop)[pop]
                                            for (pop, file) in options["spikes"])
-    result["build_seconds"] = @elapsed net = build_network(circuit; dt, spikes, merge_classes = options["merge"])
+    result["build_seconds"] = @elapsed net = build_network(circuit; dt, spikes, merge_classes = options["merge"],
+                                                 weight_functions = options["weight-functions"])
     result["rss_after_build_mib"] = proc_mib("VmRSS")
 
     # Counts.

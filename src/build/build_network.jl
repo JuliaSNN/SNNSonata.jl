@@ -82,7 +82,7 @@ end
 """
     build_network(circuit::SonataCircuit; templates = default_templates(), dt = nothing,
                   default_delay = 1.0, v_init = nothing, spikes = nothing,
-                  merge_classes = Dict(), class_column = "pop_name",
+                  merge_classes = Dict(), class_column = "pop_name", weight_functions = Dict(),
                   name = "sonata") -> SonataNetwork
     build_network(config_path; kwargs...)
 
@@ -126,7 +126,8 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
                        v_init::Union{Nothing,Real} = nothing,
                        spikes::Union{Nothing,AbstractDict} = nothing, name::AbstractString = "sonata",
                        merge_classes::AbstractDict = Dict{String,String}(),
-                       class_column::AbstractString = "pop_name")
+                       class_column::AbstractString = "pop_name",
+                       weight_functions::AbstractDict = Dict{String,Symbol}())
     step = Float64(something(dt, _run_value(circuit, "dt"), 0.125))
     (isfinite(step) && step > 0) ||
         throw(ArgumentError("dt must be a positive finite number of ms, got $step"))
@@ -134,8 +135,8 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
         throw(ArgumentError("default_delay must be a finite number of ms >= 0, got $default_delay"))
 
     built = _build_populations(circuit, templates, step, _initial_potential(circuit, v_init);
-                               merge_classes, class_column)
-    synapses = _build_synapses(circuit, built, step, Float64(default_delay))
+                               merge_classes, class_column, weight_functions)
+    synapses = _build_synapses(circuit, built, step, Float64(default_delay), weight_functions)
     stimuli = _build_inputs(circuit, built, spikes)
 
     # compose stores everything in one keyword namespace: a shared key would be lost.

@@ -70,7 +70,8 @@ Build every node population of `circuit` (in sorted name order). See the file he
 """
 function _build_populations(circuit, templates::AbstractDict, dt::Float64,
                             v_init::Union{Nothing,Real}; merge_classes::AbstractDict = Dict{String,String}(),
-                            class_column::AbstractString = "pop_name")
+                            class_column::AbstractString = "pop_name",
+                            weight_functions::AbstractDict = Dict{String,Symbol}())
     built = _empty_population_build()
     options = (merge = Dict{String,String}(string(k) => string(v) for (k, v) in merge_classes),
                column = String(class_column))
@@ -83,7 +84,7 @@ function _build_populations(circuit, templates::AbstractDict, dt::Float64,
             _add_simulated!(built, pop, circuit, templates, dt, v_init, options)
         end
     end
-    _construct_glif_populations!(built, circuit, dt, v_init)
+    _construct_glif_populations!(built, circuit, dt, v_init, weight_functions)
     _warn_refractory(built, dt)
     return built
 end
@@ -282,9 +283,9 @@ end
 
 # Construct the GLIF populations of the pending classes, with the polarity of the ports read
 # from the edge weights.
-function _construct_glif_populations!(built, circuit, dt, v_init)
+function _construct_glif_populations!(built, circuit, dt, v_init, weight_functions)
     isempty(built.glif) && return built
-    polarity = _scan_glif_polarity(circuit, built)
+    polarity = _scan_glif_polarity(circuit, built, weight_functions)
     for key in sort!(collect(keys(built.glif)))
         pending = built.glif[key]
         class = _glif_class(pending.specs, pending.labels, pending.index, polarity[key],

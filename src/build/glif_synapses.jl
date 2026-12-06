@@ -129,15 +129,43 @@ function _edge_type_groups(signatures::Dict{Int,Any})
     return Dict(t => findfirst(==(signatures[t]), distinct) for t in keys(signatures)), length(distinct)
 end
 
-# Only the BMTK weight function that is `syn_weight * nsyns` is understood.
-function _check_weight_function(edges::EdgePopulation)
+# What the weight of each edge type is. BMTK PointNet's built-in weight functions give
+# `syn_weight * nsyns`; `weight_functions` (name => symbol, opt-in) maps the names of other
+# functions: `:syn_weight` (the per-edge syn_weight alone, no nsyns factor, as the Allen
+# run_pointnet.py functions that just return it) or `:syn_weight_nsyns` (the product). A name that
+# is neither built in nor mapped is an error: nothing is accepted silently.
+const _WEIGHT_FUNCTION_MODES = (:syn_weight, :syn_weight_nsyns)
+
+# edge type id => does the weight carry the nsyns factor?
+function _weight_modes(edges::EdgePopulation, weight_functions::AbstractDict)
+    for (name, mode) in weight_functions
+        mode in _WEIGHT_FUNCTION_MODES || throw(ArgumentError(
+            "weight_functions[$(repr(name))] = $(repr(mode)): the value must be one of " *
+            "$(join(repr.(_WEIGHT_FUNCTION_MODES), ", "))"))
+    end
+    modes = Dict{Int,Bool}()
     for type_id in unique(edges.edge_type_id)
         name = _edge_type_value(edges, type_id, "weight_function")
-        (name === nothing || name in _BMTK_WEIGHT_FUNCTIONS) && continue
-        throw(ArgumentError("edge population $(edges.name), edge type $type_id: weight_function " *
-                            "$(repr(name)) is not supported (known: $(join(_BMTK_WEIGHT_FUNCTIONS, ", ")))"))
+        if name === nothing || name in _BMTK_WEIGHT_FUNCTIONS
+            modes[type_id] = true
+        elseif haskey(weight_functions, name)
+            modes[type_id] = weight_functions[name] === :syn_weight_nsyns
+        else
+            throw(ArgumentError("edge population $(edges.name), edge type $type_id: weight_function " *
+                                "$(repr(name)) is not supported (built in: $(join(_BMTK_WEIGHT_FUNCTIONS, ", "))). " *
+                                "If it returns the per-edge syn_weight, map it explicitly: " *
+                                "build_network(...; weight_functions = Dict($(repr(String(name))) => :syn_weight)) " *
+                                "(`:syn_weight_nsyns` for syn_weight * nsyns)"))
+        end
     end
-    return nothing
+    return modes
+end
+
+# Weight of edge `e`: per-edge syn_weight (dataset) or the type column, times nsyns when the type's
+# weight function carries it.
+@inline function _edge_weight_value(weight, nsyns, modes, edges, e)
+    w = _edge_value(weight, edges, e)
+    return modes[edges.edge_type_id[e]] ? w * _edge_value(nsyns, edges, e) : w
 end
 
 # ---------------------------------------------------------------------------------------
@@ -187,15 +215,15 @@ function _targets_glif(built, edges::EdgePopulation)
 end
 
 # The edge attributes read by the GLIF path.
-function _glif_edge_attributes(edges::EdgePopulation, default_delay::Float64)
+function _glif_edge_attributes(edges::EdgePopulation, default_delay::Float64, weight_functions)
     _check_edge_templates(edges)
-    _check_weight_function(edges)
+    modes = _weight_modes(edges, weight_functions)
     _check_fits_int32(length(edges.source_node_id), "edges of population $(edges.name)")
     weight = _edge_number(edges, "syn_weight")
     _edge_has(weight) || throw(ArgumentError("edge population $(edges.name) has no syn_weight"))
     nsyns = _edge_number(edges, "nsyns"; default = 1.0, truncate = true)
     delay = _edge_number(edges, "delay"; default = default_delay)
-    return weight, nsyns, delay
+    return weight, nsyns, delay, modes
 end
 
 """
@@ -206,12 +234,12 @@ weights of the edges that end on it: a port that only receives negative weights 
 that receives positive weights or nothing is `:exc`. A port with weights of both signs makes the
 polarity of the class undeclared (`nothing`, with a warning).
 """
-function _scan_glif_polarity(circuit, built)
+function _scan_glif_polarity(circuit, built, weight_functions)
     signs = Dict(key => zeros(UInt8, pending.n_ports) for (key, pending) in built.glif)
     for name in sort!(collect(keys(circuit.edges)))
         edges = circuit.edges[name]
         _targets_glif(built, edges) || continue
-        weight, nsyns, _ = _glif_edge_attributes(edges, 1.0)
+        weight, nsyns, _, modes = _glif_edge_attributes(edges, 1.0, weight_functions)
         ports, _ = _edge_type_info(circuit, edges)
         post = _edge_side(circuit, built, edges.target)
         for e in eachindex(edges.source_node_id)
@@ -221,7 +249,7 @@ function _scan_glif_polarity(circuit, built)
             port <= length(signs[key]) || throw(ArgumentError(
                 "edge population $(edges.name): edge $(e - 1) uses receptor_type $port but the target " *
                 "population $key has $(length(signs[key])) ports"))
-            w = _edge_value(weight, edges, e) * _edge_value(nsyns, edges, e)
+            w = _edge_weight_value(weight, nsyns, modes, edges, e)
             signs[key][port] |= w > 0 ? 0x01 : w < 0 ? 0x02 : 0x00
         end
     end
@@ -239,14 +267,14 @@ function _scan_glif_polarity(circuit, built)
 end
 
 """
-    _build_glif_edge_population(circuit, edges, built, dt, default_delay) -> Dict{Symbol,Any}
+    _build_glif_edge_population(circuit, edges, built, dt, default_delay, weight_functions) -> Dict{Symbol,Any}
 
 Build the synapses of one edge population whose targets are GLIF classes (see the file
 header). Counts go to `built.stats[edges.name]`.
 """
 function _build_glif_edge_population(circuit, edges::EdgePopulation, built, dt::Float64,
-                                     default_delay::Float64)
-    weight, nsyns, delay = _glif_edge_attributes(edges, default_delay)
+                                     default_delay::Float64, weight_functions)
+    weight, nsyns, delay, modes = _glif_edge_attributes(edges, default_delay, weight_functions)
     n = length(edges.source_node_id)
     _edge_has(delay) ||
         @warn "edge population $(edges.name) has no delay: default_delay = $default_delay ms used"
@@ -297,7 +325,7 @@ function _build_glif_edge_population(circuit, edges::EdgePopulation, built, dt::
         stem = Symbol(edges.name, "__", pre_key, "__", post_key)
         name = n_groups == 1 ? stem : Symbol(stem, "__g", g)
         members = view(perm, starts[b]:(starts[b+1]-1))
-        i, j, w, receptor, delays = _glif_object_arrays(edges, pre, post, members, ports, weight, nsyns, delay, dt)
+        i, j, w, receptor, delays = _glif_object_arrays(edges, pre, post, members, ports, weight, nsyns, modes, delay, dt)
         pre_key == post_key && (autapses += count(k -> i[k] == j[k], eachindex(i)))
         synapses[name] = SpikingSynapse(built.populations[pre_key], built.populations[post_key];
                                         i, j, w, receptor, delaytime = delays, name = String(name))
@@ -330,7 +358,7 @@ end
 # Edge-list arrays of the edges `members` of one object: postsynaptic and presynaptic local
 # indices, weights (Float32, nsyns * syn_weight), receptor indices and delays in ms (whole steps
 # of `dt`, NEST rounding).
-function _glif_object_arrays(edges, pre, post, members, ports, weight, nsyns, delay, dt)
+function _glif_object_arrays(edges, pre, post, members, ports, weight, nsyns, modes, delay, dt)
     m = length(members)
     i = Vector{Int32}(undef, m)
     j = Vector{Int32}(undef, m)
@@ -340,7 +368,7 @@ function _glif_object_arrays(edges, pre, post, members, ports, weight, nsyns, de
     for (k, e) in enumerate(members)
         j[k] = pre.local_index[_side_row(pre, edges.source_node_id[e], edges.name)]
         i[k] = post.local_index[_side_row(post, edges.target_node_id[e], edges.name)]
-        value = _edge_value(weight, edges, e) * _edge_value(nsyns, edges, e)
+        value = _edge_weight_value(weight, nsyns, modes, edges, e)
         isfinite(value) || throw(ArgumentError("edge population $(edges.name): non-finite weight"))
         w[k] = value
         receptor[k] = _port_byte(ports[edges.edge_type_id[e]])

@@ -20,7 +20,7 @@ Read the BMTK run config `config_path` and build the SNNModels network it descri
 - `variables`: manifest variables the config leaves undefined, for example
   `Dict("LGNINPUT_DIR" => ".../angle0_trial0", "BKGINPUT_DIR" => ".../angle0_trial0")`.
 - `kwargs`: as `build_network` (`v_init`, `spikes`, `default_delay`, `templates`, `name`, `merge_classes`,
-  `class_column`). GLIF node types are grouped into one population per class; see `build_network`.
+  `class_column`, `weight_functions`). GLIF node types are grouped into one population per class; see `build_network`.
 
 Spike inputs come from the `inputs` of the config (`input_type = "spikes"`), one stimulus
 per virtual population, read from the SONATA spike files they name.
