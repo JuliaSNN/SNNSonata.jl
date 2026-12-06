@@ -108,4 +108,6 @@ network `small_nll` (read, build, compile, steady simulation per simulated secon
 RSS) and writes per-neuron rates and the spikes of the core neurons;
 `compare_small_nll.jl` compares them with the NEST spikes of the same trial (Spearman of
 per-neuron rates, criterion 0.9, and a per-class table of median rates). The Slurm file
-`run_small_nll.sbatch` runs both with 8 or 1 thread.
+`run_small_nll.sbatch` runs both with 8 or 1 thread. `examples/glif_psc_import/HANDOFF.md` says what to run on the cluster and what to report.
+Spike files are read in either layout, SONATA (`/spikes/<pop>/node_ids`) or old BMTK (`/spikes/gids`, no
+population, ms assumed), detected automatically.

@@ -133,6 +133,40 @@ end
     @test err isa ArgumentError && occursin("population", err.msg)
 end
 
+@testset "layouts of real files: BMTK without attributes, NEST unsorted, unknown layout" begin
+    dir = mktempdir()
+    # Old BMTK layout as written for the background input: gids, no units, no sorting attribute.
+    bkg = joinpath(dir, "bkg.h5")
+    h5open(bkg, "w") do file
+        group = create_group(file, "spikes")
+        group["gids"] = Int64[4, 0, 4, 1]
+        group["timestamps"] = [30.0, 10.0, 5.0, 20.0]
+    end
+    s = quiet(() -> read_spikes(bkg; population = "bkg"))["bkg"]
+    @test s.node_ids == [4, 0, 4, 1] && s.timestamps == [30.0, 10.0, 5.0, 20.0] && s.sorting == :none
+    # SONATA layout of the LGN and NEST files: int64 ids, float64 ms, sorting "none" (unsorted).
+    nest = joinpath(dir, "nest.h5")
+    h5open(nest, "w") do file
+        group = create_group(file, "spikes/v1")
+        group["node_ids"] = Int64[7, 2, 7, 0]
+        group["timestamps"] = [3.5, 1.0, 0.5, 9.0]
+        attributes(group)["sorting"] = "none"
+        attributes(group["timestamps"])["units"] = "ms"
+    end
+    for kw in ((;), (population = "v1",))
+        t = read_spikes(nest; kw...)["v1"]
+        @test t.node_ids == [7, 2, 7, 0] && t.timestamps == [3.5, 1.0, 0.5, 9.0] && t.sorting == :none
+    end
+    # Neither layout: a clear error.
+    odd = joinpath(dir, "odd.h5")
+    h5open(odd, "w") do file
+        group = create_group(file, "spikes")
+        group["node_ids"] = Int64[1]
+        group["timestamps"] = [1.0]
+    end
+    @test throws_with(() -> read_spikes(odd; population = "x"), "unrecognised spike layout")
+end
+
 # Write one population with given units / sorting attribute, bypassing write_spikes.
 function handmade_spikes(; units = nothing, sorting = nothing, times = [0.001, 0.002])
     path = joinpath(mktempdir(), "hand.h5")

@@ -79,7 +79,8 @@ end
 """
     read_spikes(path; population = nothing) -> Dict{String,PopulationSpikes}
 
-Read a SONATA spike file. For a legacy BMTK file (`/spikes/gids`) `population` names the
+Read a SONATA spike file. The layout is detected: for a legacy BMTK file (`/spikes/gids` and `/spikes/timestamps`, no population
+subgroup, ms assumed) `population` names the
 population the ids belong to and is required; for a current-layout file it selects one
 population (an error if absent). Times in seconds are converted to ms.
 
@@ -102,6 +103,12 @@ function read_spikes(path::AbstractString; population::Union{Nothing,AbstractStr
         spikes = _group(file, "spikes", path)
         if haskey(spikes, "gids")
             return _read_legacy_spikes(spikes, path, population)
+        end
+        # Two layouts are accepted (auto-detected): SONATA `/spikes/<pop>/{node_ids,timestamps}` and the
+        # old BMTK `/spikes/{gids,timestamps}`. Anything else is an error, not an empty result.
+        if !isempty(keys(spikes)) && !any(name -> _has_group(spikes, name) && haskey(spikes[name], "node_ids"), keys(spikes))
+            throw(ArgumentError("$path: unrecognised spike layout: /spikes holds $(join(sort!(collect(keys(spikes))), ", ")); " *
+                                "expected /spikes/<population>/{node_ids,timestamps} (SONATA) or /spikes/{gids,timestamps} (BMTK)"))
         end
         return _read_population_spikes(spikes, path, population)
     end
