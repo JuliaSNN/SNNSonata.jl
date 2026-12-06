@@ -1,9 +1,8 @@
 # Handoff: run the merged GLIF import of small_nll on ICM
 
 Written 2026-12-06 by the SNNSonata session. Code: SNNSonata branch `feat/glif-psc-merged` (local, unpushed,
-from `feat/glif-psc-import`), SNNModels branch `feat/glif-network-support` (head 839b3de). Nothing has been run on
-the real small_nll data: this session had no copy of it. All numbers below that concern small_nll are still to be
-measured.
+from `feat/glif-psc-import`), SNNModels branch `feat/glif-network-support` (head 839b3de). This text was written before
+the first run on the real data and kept as the run checklist; the measured results are in `README.md`.
 
 ## What the importer does (one paragraph)
 
@@ -24,7 +23,7 @@ refused.
   `v1_v1_edges_bio_trained.h5`, `bkg_v1_edges_bio_trained.h5`, the LGN edge file.
 - Run config of the trial: the BMTK `config_<k>.json` of the NEST run (for example
   `configs/8dir_10trials_bio_trained/config_0.json`); its `$LGNINPUT_DIR` and `$BKGINPUT_DIR` are not defined in
-  the manifest: put them in a json file (`SMALL_NLL_VARS`).
+  the manifest: put them in a json file (`VARS`).
 - LGN and background spike files of the trial, the files named by the config `inputs`. Checked layouts (V1 session):
   LGN is SONATA (`/spikes/lgn/node_ids` int64, `/spikes/lgn/timestamps` float64 ms, 310 430 spikes); background is the
   old BMTK layout (`/spikes/gids`, `/spikes/timestamps`, no population subgroup, no units attribute, ms assumed,
@@ -36,7 +35,7 @@ refused.
 
 ## Setup (once)
 
-Follow the header of `examples/glif_psc_import/run_small_nll.sbatch`. Proxy only on the login node, and only to
+Follow the header of `examples/small_nll/run.sbatch`. Proxy only on the login node, and only to
 fetch: Pkg on the login node with a multi-target `JULIA_CPU_TARGET` times out, so warm the depot on a compute node
 first (`srun -p compute ... Pkg.precompile()`). Use Julia 1.12 (`JULIAUP_CHANNEL=1.12`; the cluster default is 1.13.2,
 the sbatch sets it). Logs go to `logs/` of the submit directory (git-ignored). Copy both
@@ -55,10 +54,10 @@ the column is used only for edges without the dataset.
 
 ## What to run
 
-    export SMALL_NLL_CONFIG=<config_0.json>  SMALL_NLL_VARS=<vars.json>  NEST_SPIKES=<nest spikes trial 0>  TRIAL=0
+    export CONFIG=<config_0.json>  VARS=<vars.json>  NEST_SPIKES=<nest spikes trial 0>  TRIAL=0
     export JULIA_DEPOT_PATH=<shared depot>
-    sbatch examples/glif_psc_import/run_small_nll.sbatch                  # 8 threads, dt 0.25, 3000 ms
-    sleep 60; sbatch -c 1 examples/glif_psc_import/run_small_nll.sbatch   # 1 thread
+    sbatch examples/small_nll/run.sbatch                  # 8 threads, dt 0.25, 3000 ms
+    sleep 60; sbatch -c 1 examples/small_nll/run.sbatch   # 1 thread
     # dt 0.1 (rounding differs from NEST): DT=0.1 sbatch ...
 
 If the LGN/bkg spike files are not those named in the config (or live elsewhere), give them with
@@ -68,7 +67,7 @@ spikes after 500 ms.
 
 ## What to report back
 
-From `run_small_nll.json` and `compare.json` of each job:
+From `run.json` and `compare.json` of each job:
 1. `read_seconds`, `build_seconds`, `compile_seconds`, `steady_per_simulated_second`, `peak_rss_mib`,
    `rss_after_build_mib`, for 8 and 1 thread (NEST reference: build 62 s, 5.0 s per simulated second at 8 threads).
 2. `populations` (expected 21: 19 GLIF + lgn + bkg; `simulated_populations` must be 19), `synapse_objects`
@@ -88,7 +87,7 @@ From `run_small_nll.json` and `compare.json` of each job:
 
 ## Import descriptor, edge-type groups and object count
 
-The import is described by `examples/glif_psc_import/small_nll.snn.yaml` (the sbatch passes it with `--descriptor`;
+The import is described by `examples/small_nll/small_nll.snn.yaml` (the sbatch passes it with `--descriptor`;
 `DESCRIPTOR` names another; schema and defaults in `docs/src/glif_import.md`, section "Import descriptor"). It holds the
 class merge (`L4_Exc`), the receptor / weight / delay rules, `ignore_weight_function` names, the spike formats
 (`lgn: sonata_spikes`, `bkg: bmtk_legacy_spikes`), `dt` and `neurons_per_thread`. Flags only override it
@@ -97,8 +96,8 @@ MERGE and WEIGHT_FUNCTIONS are gone (set them only to override). The schema is s
 
 Synapse objects are split only by the columns of `group_by` (here `[model_template]`). The Allen builder columns
 `PSP_correction`, `PSP_lognorm_scale`, `PSP_lognorm_shape` are not listed: ignored, with one warning per edge
-population that names them (and `ignored_edge_type_columns` in the JSON). Expected: `edge_type_groups` = 1 and
-361 + 19 + 19 = 399 synapse objects. If the build says "the synaptic dynamics files differ beyond receptor_type but
+population that names them (and `ignored_edge_type_columns` in the JSON). Measured: `edge_type_groups` = 1 and
+352 + 19 + 19 = 390 synapse objects (361 + 19 + 19 = 399 is the upper bound: 9 class pairs have no edges). If the build says "the synaptic dynamics files differ beyond receptor_type but
 dynamics_params is not in group_by", add `dynamics_params` to `group_by` only if those differences matter. With
 `multiply_by_nsyns: false`, an edge with `nsyns != 1` raises (it would be lost); `n_syns_` (trailing underscore,
 ignored by BMTK) != 1 is counted (`n_syns_not_one`) and warned. Please report the object count, the warnings and
@@ -106,10 +105,9 @@ ignored by BMTK) != 1 is counted (`n_syns_not_one`) and warned. Please report th
 
 ## Refractory period
 
-`small_nll.snn.yaml` sets `nodes.v1.refractory_rounding: ceil`: NEST counts `ceil(t_ref/dt)` refractory steps (integer
-us tics), SNNModels `round(t_ref/dt)`, so the importer shifts each `t_ref` to `ceil_NEST(t_ref/dt)*dt` (no warning then).
-The decay of the after-spike currents over the refractory period uses the shifted value (factor `exp(-k*shift)`, shift <
-dt) while NEST uses the nominal one; see "Known differences from NEST" in `docs/src/glif_import.md`.
+NEST counts `ceil(t_ref/dt)` refractory steps (integer us tics), SNNModels `round(t_ref/dt)`. The descriptor key
+`nodes.v1.refractory_rounding: ceil` shifts each `t_ref` to the NEST count; `small_nll.snn.yaml` keeps `round`, because over
+10 trials `ceil` was not closer to NEST (see `README.md` and "Known differences from NEST" in `docs/src/glif_import.md`).
 
 ## Threading
 

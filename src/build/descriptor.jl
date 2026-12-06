@@ -14,13 +14,13 @@
     NodeDescriptor
 
 Import rules of one node population: `model` (`"glif_psc_double_alpha"` or `"spike_source"`), `population_by`
-(node-type column that names the class populations), `merge` (label => class name), `parameters_from`
+(node-type column that names the class populations; `nothing`: every node type is its own class), `merge` (label => class name), `parameters_from`
 (`"dynamics_params"`), `node_columns` (columns that must exist and are kept in the report), `refractory_rounding`
 (`"round"`, the SNNModels count, or `"ceil"`, which shifts `t_ref` to `ceil(t_ref/dt) * dt`, the NEST step count).
 """
 struct NodeDescriptor
     model::String
-    population_by::String
+    population_by::Union{Nothing,String}
     merge::Dict{String,String}
     parameters_from::String
     node_columns::Vector{String}
@@ -51,11 +51,27 @@ struct EdgeDescriptor
 end
 
 """
+    AnalysisDescriptor
+
+Optional `analysis:` block of a descriptor, read by the example scripts (the package ignores it): `population` (SONATA
+population whose rates are analysed), `core_columns` and `core_radius` (neurons whose node columns, e.g. `[x, z]`, have
+a Euclidean norm below the radius form the core; the same unit as the columns), `transient` (ms discarded from the rates).
+Every field may be `nothing`.
+"""
+struct AnalysisDescriptor
+    population::Union{Nothing,String}
+    core_columns::Vector{String}
+    core_radius::Union{Nothing,Float64}
+    transient::Union{Nothing,Float64}
+end
+
+"""
     SnnDescriptor
 
 A validated import descriptor: `sonata_config` (absolute path or `nothing`), `nodes`, `edges`, `inputs` (virtual
 population => spike file format), `dt` (ms or `nothing`), `neurons_per_thread` (`nothing`, `:auto` or an integer;
-applied by the caller, it is process-global state of SNNModels), and the `path` it was read from.
+applied by the caller, it is process-global state of SNNModels), `analysis` (an [`AnalysisDescriptor`](@ref) or
+`nothing`), and the `path` it was read from.
 """
 struct SnnDescriptor
     path::String
@@ -65,6 +81,7 @@ struct SnnDescriptor
     inputs::Dict{String,String}
     dt::Union{Nothing,Float64}
     neurons_per_thread::Union{Nothing,Symbol,Int}
+    analysis::Union{Nothing,AnalysisDescriptor}
 end
 
 function Base.show(io::IO, d::SnnDescriptor)
@@ -138,7 +155,10 @@ function _parse_node_descriptor(value, name)
             merge_map[String(label)] = string(class)
         end
     end
-    return NodeDescriptor(model, _descriptor_string(t, "population_by", where, "pop_name"), merge_map,
+    population_by = haskey(t, "population_by") ? _descriptor_string(t, "population_by", where) : nothing
+    isempty(merge_map) || population_by !== nothing || throw(ArgumentError(
+        "descriptor: $where.merge needs $where.population_by (the node-type column whose values are merged)"))
+    return NodeDescriptor(model, population_by, merge_map,
                           _descriptor_string(t, "parameters_from", where, "dynamics_params";
                                              choices = ("dynamics_params",)),
                           _descriptor_strings(t, "node_columns", where, String[]),
@@ -203,6 +223,26 @@ function _parse_simulation(value)
     return dt === nothing ? nothing : Float64(dt), npt
 end
 
+function _parse_analysis(value)
+    value === nothing && return nothing
+    t = _descriptor_table(value, "analysis", ("population", "core", "transient"))
+    population = haskey(t, "population") ? _descriptor_string(t, "population", "analysis") : nothing
+    columns, radius = String[], nothing
+    if haskey(t, "core")
+        c = _descriptor_table(t["core"], "analysis.core", ("columns", "radius"), ("columns", "radius"))
+        columns = _descriptor_strings(c, "columns", "analysis.core", String[])
+        isempty(columns) && throw(ArgumentError("descriptor: analysis.core.columns must list at least one column"))
+        r = c["radius"]
+        (r isa Real && isfinite(r) && r > 0) || throw(ArgumentError(
+            "descriptor: analysis.core.radius must be a positive number, got $(repr(r))"))
+        radius = Float64(r)
+    end
+    transient = get(t, "transient", nothing)
+    transient === nothing || (transient isa Real && isfinite(transient) && transient >= 0) || throw(ArgumentError(
+        "descriptor: analysis.transient must be a number of ms >= 0, got $(repr(transient))"))
+    return AnalysisDescriptor(population, columns, radius, transient === nothing ? nothing : Float64(transient))
+end
+
 # ---------------------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------------------
@@ -214,7 +254,7 @@ Validate a descriptor already read from YAML (see [`read_descriptor`](@ref)). Un
 missing required keys raise an `ArgumentError` naming the key.
 """
 function parse_descriptor(data; path::AbstractString = "<descriptor>")
-    t = _descriptor_table(data, "the top level", ("sonata_config", "nodes", "edges", "inputs", "simulation"), ("edges",))
+    t = _descriptor_table(data, "the top level", ("sonata_config", "nodes", "edges", "inputs", "simulation", "analysis"), ("edges",))
     config = get(t, "sonata_config", nothing)
     config === nothing || config isa AbstractString || throw(ArgumentError("descriptor: sonata_config must be a string"))
     if config !== nothing && !isabspath(config)
@@ -245,14 +285,14 @@ function parse_descriptor(data; path::AbstractString = "<descriptor>")
             "descriptor: nodes.$n.population_by = $(repr(d.population_by)) differs from nodes.$(glif[1][1]) " *
             "($(repr(glif[1][2].population_by))): one class column per descriptor"))
     end
-    return SnnDescriptor(String(path), config, nodes, edges, inputs, dt, npt)
+    return SnnDescriptor(String(path), config, nodes, edges, inputs, dt, npt, _parse_analysis(get(t, "analysis", nothing)))
 end
 
 """
     read_descriptor(path) -> SnnDescriptor
 
 Read and validate the YAML import descriptor at `path` (anchors and merge keys are resolved). Example in
-`examples/glif_psc_import/small_nll.snn.yaml`, schema in the documentation page "GLIF import".
+`examples/small_nll/small_nll.snn.yaml`, schema in the documentation page "GLIF import".
 """
 function read_descriptor(path::AbstractString)
     isfile(path) || throw(ArgumentError("descriptor file not found: $path"))
@@ -322,7 +362,7 @@ end
 # Keyword arguments of `build_network` implied by a descriptor (keywords given by the caller win).
 function _descriptor_node_options(d::SnnDescriptor)
     merge_map = Dict{String,String}()
-    column = "pop_name"
+    column = nothing
     for (_, node) in sort!(collect(d.nodes); by = first)
         node.model == "glif_psc_double_alpha" || continue
         column = node.population_by

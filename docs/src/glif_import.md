@@ -11,8 +11,8 @@ with `DoubleAlphaCurrentSynapse`, `Indexed` GLIF parameters and the multi-recept
 ```julia-repl
 julia> net = import_bmtk_config("config.json"; dt = 0.25,
                                 variables = Dict("LGNINPUT_DIR" => "inputs/lgn"),
-                                merge_classes = Dict("e4Nr5a1" => "L4_Exc", "e4Rorb" => "L4_Exc",
-                                                     "e4Scnn1a" => "L4_Exc", "e4other" => "L4_Exc"));
+                                class_column = "cell_class",
+                                merge_classes = Dict("typeA1" => "A", "typeA2" => "A"));
 
 julia> monitor!(net.model.pop, [:fire]);
 
@@ -30,12 +30,11 @@ set named like a node population selects that population.
 
 ## Populations: one per class
 
-A class is a value of the node-type column `class_column` (default `pop_name`); the optional
+A class is a value of the node-type column `class_column` (default: none, every node type is its own class); the optional
 `merge_classes` map relabels values, so that several labels become one class. Every class is
 one `GLIF` population named by its (relabelled) class; node types without that column are
 classes of their own. The neurons of a class are in SONATA row order, and
-`net.node_map[:class]` gives their SONATA node ids. For `small_nll` the 22 labels with the four
-L4 excitatory labels merged give 19 populations.
+`net.node_map[:class]` gives their SONATA node ids. `merge_classes` needs `class_column`.
 
 - Neuron parameters: the dynamics file of every node type of the class gives one row of a
   `GLIFParameter` table (`glif_parameter_from_nest`; level from `spike_dependent_threshold`,
@@ -62,7 +61,7 @@ L4 excitatory labels merged give 19 populations.
 - Precedence and weight functions (without a descriptor; with one, see "Import descriptor"): the per-edge `syn_weight` dataset wins over a `syn_weight` column of the
   edge-types table (which is used only for edges without the dataset). The `weight_function` of an edge type
   must be a built-in (`default_weight_fnc`, `set_syn_weight`, `wmax`: `syn_weight * nsyns`) or mapped with
-  `weight_functions = Dict("weight_function_bkg" => :syn_weight)` (the per-edge `syn_weight` alone; `:syn_weight_nsyns`
+  `weight_functions = Dict("weight_function_x" => :syn_weight)` (the per-edge `syn_weight` alone; `:syn_weight_nsyns`
   for the product); any other name is an error that says so.
 - Receptor: `receptor_type` of the edge type's dynamics file, an integer between 1 and the
   number of ports of the target class (it is the index of the port; the presynaptic group
@@ -102,8 +101,8 @@ sonata_config: configs/config_bio_trained.json        # optional, relative to th
 nodes:
   v1:
     model: glif_psc_double_alpha                      # or spike_source
-    population_by: pop_name                           # node-type column naming the class populations
-    merge: {L4_Exc: [e4Nr5a1, e4Rorb, e4Scnn1a, e4other]}   # class: [labels]
+    population_by: cell_class                         # node-type column naming the class populations (optional)
+    merge: {A: [typeA1, typeA2]}                      # class: [labels]; needs population_by
     parameters_from: dynamics_params
     node_columns: [x, z]                              # must exist in the node population
     refractory_rounding: round                        # round (default) | ceil, see "Known differences from NEST"
@@ -115,8 +114,8 @@ edges:
     weight: {column: syn_weight, per_edge_overrides_type: true, multiply_by_nsyns: false}
     delay: {column: delay, rounding: nest_nearest}
     group_by: [model_template]                        # the whitelist of columns that split objects
-    ignore_weight_function: [weight_function_recurrent]
-  lgn_to_v1: {<<: *glif_edges, ignore_weight_function: [weight_function_lgn], keep_multi_edges: true}
+    ignore_weight_function: [weight_function_a]
+  lgn_to_v1: {<<: *glif_edges, ignore_weight_function: [weight_function_b], keep_multi_edges: true}
 inputs:
   lgn: {format: sonata_spikes}                        # or bmtk_legacy_spikes; keys are the spike_source populations
 simulation:
@@ -125,15 +124,17 @@ simulation:
 ```
 
 Required keys: top-level `edges`; `nodes.<p>.model`; `edges.<e>.synapse`, `.receptor` (`from`, `key`) and `.weight`
-(`column`, `multiply_by_nsyns`). Defaults: `population_by: pop_name`, `delay: {column: delay, rounding: nest_nearest}`,
+(`column`, `multiply_by_nsyns`). Defaults: no `population_by` (every node type is a class), `delay: {column: delay, rounding: nest_nearest}`,
 `group_by: [model_template]`, `keep_multi_edges: true`. Supported values: one synapse (`double_alpha_current`), receptor
 from `dynamics_params` with base 0 or 1, `per_edge_overrides_type: true` (a per-edge dataset always wins),
 `rounding: nest_nearest`, `keep_multi_edges: true` (merging edges is not implemented). The edge-type `weight_function` of
 a type must be built in, or listed in `ignore_weight_function` of its edge population; the weight rule of the
 descriptor then applies. With `multiply_by_nsyns: false` an `nsyns` other than 1 is an error. Every edge population that
 targets GLIF classes needs an entry. `neurons_per_thread` is global SNNModels state: the descriptor only records it,
-the run script (`run_small_nll.jl`) applies it. `inputs` set the layout that `read_spikes(...; layout)` asserts.
-`examples/glif_psc_import/small_nll.snn.yaml` is the descriptor of `small_nll`.
+the run script (`examples/run_import.jl`) applies it. `inputs` set the layout that `read_spikes(...; layout)` asserts.
+An optional `analysis:` block (`population`, `core: {columns, radius}`, `transient`) is stored in
+`SnnDescriptor.analysis` for the example scripts and ignored by the package. `examples/small_nll/small_nll.snn.yaml` is the
+descriptor of a real network; everything that is specific to that dataset is in it.
 
 ## Inputs
 
@@ -160,20 +161,18 @@ times are Float32 in SNNModels.
   (`exp(-k t_ref)`, `glif_psc_double_alpha.cpp:436,448`); SNNModels uses the same `t_ref` for that decay, so the shift
   changes that factor by `exp(-k * shift)`, with `shift < dt` (for `k = 0.1`/ms and `dt = 0.25` at most 2.5 %). The
   shift is computed for the build `dt`; running `sim!` with another `dt` loses it.
-  Measured on small_nll (10 trials, angle 0, 4090 core neurons, dt 0.25): `ceil` was not closer to NEST than `round` (Spearman
-  0.9771 against 0.9775; pooled median rates of the four L6/L1 classes within 0.12 Hz of NEST under `round`), so the shipped
-  descriptor keeps `round`.
+  A comparison with NEST over 10 trials of a real network, where `ceil` was not closer to NEST than `round`, is in
+  `examples/small_nll/README.md`.
 - State is Float32; the clock accumulates `dt` in Float32, so a spike time exactly on the
   grid can fall one step late at some `dt`.
 - No plasticity, no noise.
 
 ## Scripts
 
-`examples/glif_psc_import/run_small_nll.jl` times the stages of the import and the run on the
-network `small_nll` (read, build, compile, steady simulation per simulated second, peak
-RSS) and writes per-neuron rates and the spikes of the core neurons;
-`compare_small_nll.jl` compares them with the NEST spikes of the same trial (Spearman of
-per-neuron rates, criterion 0.9, and a per-class table of median rates). The Slurm file
-`run_small_nll.sbatch` runs both with 8 or 1 thread. `examples/glif_psc_import/HANDOFF.md` says what to run on the cluster and what to report.
-Spike files are read in either layout, SONATA (`/spikes/<pop>/node_ids`) or old BMTK (`/spikes/gids`, no
-population, ms assumed), detected automatically.
+`examples/run_import.jl` times the stages of the import and the run (read, build, compile, steady simulation per simulated
+second, peak RSS) and writes per-neuron rates and the spikes of the core neurons; the descriptor decides the import and the
+analysis. `examples/compare_rates.jl` compares them with the NEST spikes of the same trial (Spearman of per-neuron rates,
+criterion 0.9, and a per-class table of median rates). `examples/small_nll/` holds the descriptor, the Slurm file and the
+measured results of one real network (`README.md`), see `examples/README.md`. Spike files are read in either layout, SONATA
+(`/spikes/<pop>/node_ids`) or old BMTK (`/spikes/gids`, no population, ms assumed), detected automatically or asserted by the
+descriptor's `inputs`.

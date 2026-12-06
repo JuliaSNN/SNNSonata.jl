@@ -16,9 +16,9 @@ Read the BMTK run config `config_path` and build the SNNModels network it descri
 
 - `dt` (ms): step of the SNNModels run. Synaptic delays are rounded to the nearest multiple of
   `dt` (at least one step), as NEST rounds them to its resolution; run the model with the same
-  `dt` (`sim!(net.model, tstop; dt = Float32(net.dt))`). NEST ran the cluster network at 0.25 ms.
+  `dt` (`sim!(net.model, tstop; dt = Float32(net.dt))`). Use the resolution of the NEST run you compare with.
 - `variables`: manifest variables the config leaves undefined, for example
-  `Dict("LGNINPUT_DIR" => ".../angle0_trial0", "BKGINPUT_DIR" => ".../angle0_trial0")`.
+  `Dict("LGNINPUT_DIR" => ".../lgn_inputs", "BKGINPUT_DIR" => ".../bkg_inputs")`.
 - `kwargs`: as `build_network` (`v_init`, `spikes`, `default_delay`, `templates`, `name`, `merge_classes`,
   `class_column`, `weight_functions`, `descriptor`). GLIF node types are grouped into one population per class; see `build_network`.
 

@@ -1,40 +1,33 @@
-# Import the BMTK/SONATA point-neuron network `small_nll` (NEST `glif_psc_double_alpha`) as one
-# GLIF population per cell class, run it in SNNModels and time every stage.
+# Import a BMTK/SONATA point-neuron network (NEST `glif_psc_double_alpha`) with SNNSonata, run it in SNNModels and
+# time every stage. Nothing here is specific to one dataset: what is (class column and merges, weight rules, grouping, spike
+# formats, dt, the analysed population and its core selection) is read from the descriptor `<circuit>.snn.yaml`.
 #
-# Run (one process; Julia threads are fixed at start: `-t N`, see run_small_nll.sbatch):
-#     julia --project=examples -t 8 examples/glif_psc_import/run_small_nll.jl [<run_config.json>] \
-#         [--descriptor small_nll.snn.yaml] \
+# Run (one process; Julia threads are fixed at start: `-t N`):
+#     julia --project=examples -t 8 examples/run_import.jl [<run_config.json>] [--descriptor FILE] \
 #         [--vars vars.json] [--var NAME=VALUE ...] [--spikes POP=FILE ...] [--merge LABEL,LABEL=CLASS ...] \
-#         [--weight-function NAME=syn_weight ...] \
-#         [--threads 8] [--neurons-per-thread auto|N] [--dt 0.25] [--duration 3000] [--trial 0] [--transient 500] [--radius 100] \
-#         [--compile-ms 20] [--population v1] [--out dir] [--output run.json]
-#     julia --project=examples examples/glif_psc_import/run_small_nll.jl --smoke [--out dir]
+#         [--weight-function NAME=syn_weight ...] [--class-column COL] [--threads 8] [--neurons-per-thread auto|N] [--dt 0.25] \
+#         [--duration 3000] [--trial 0] [--transient 500] [--population NAME] [--core-columns x,z] [--radius R] \
+#         [--compile-ms 20] [--out dir] [--output run.json]
+#     julia --project=examples examples/run_import.jl --smoke [--out dir]
 #
-# Inputs:  `--descriptor FILE`: the import descriptor (`small_nll.snn.yaml` next to this script; schema in the documentation page
-#          "GLIF import"). It holds the class merge, the weight, delay and receptor rules, the edge-type columns that
-#          split synapse objects, the spike-file formats, `dt` and `neurons_per_thread`, and its `sonata_config` names the
-#          run config when none is given. Without `--descriptor` a `<run_config>.snn.yaml` next to the config is used if
-#          it exists, else the conservative default. The command-line flags only override: `--dt`, `--neurons-per-thread`,
-#          `--merge`, `--weight-function`, `--threads` (checked), `--trial`.
-#          `<run_config.json>`: BMTK run config (manifest, components, networks, inputs, run; no
-#          circuit_config.json). `$VARS` that the manifest leaves undefined are given by `--vars` (a
-#          JSON object) and `--var NAME=VALUE` (names with or without `$`). `--spikes POP=FILE`
-#          replaces the spike input of the virtual population POP (SONATA spike file; use it when
-#          the trial's LGN and background files are not those named by the config). The text
-#          `{trial}` in any `--var`, `--spikes` value is replaced by `--trial`. `--merge` (repeatable)
-#          relabels node-type classes: `--merge e4Nr5a1,e4Rorb,e4Scnn1a,e4other=L4_Exc` makes the four
-#          L4 excitatory labels one class (19 populations for small_nll). `--weight-function NAME=syn_weight`
-#          (repeatable; `syn_weight_nsyns` for the product) maps an edge-type `weight_function` that BMTK does not
-#          know to the per-edge syn_weight (small_nll: weight_function_recurrent, _lgn, _bkg); an unmapped name is an error. Classes are the values of the
-#          node-type column `pop_name`. `--threads` must equal the Julia threads (`-t`); it is checked.
-#          Core neurons are those of `--population` with sqrt(x^2 + z^2) < `--radius` um (x, z from the
-#          node file; all neurons when the columns are missing). `--neurons-per-thread auto|N`: SNNModels
-#          `set_optimal_neurons_per_thread!` (auto, the default when threads > 1) or `set_neurons_per_thread!(N)`. The library
-#          default is 0 = threading OFF; the value used is recorded as `neurons_per_thread` (see the notes in HANDOFF.md). `--smoke` writes a synthetic fixture
-#          (test/fixtures) and runs it.
+# Inputs:  `<run_config.json>`: BMTK run config (manifest, components, networks, inputs, run; no circuit_config.json).
+#          `--descriptor FILE`: the import descriptor (schema in the documentation page "GLIF import"). Without it a
+#          `<run_config>.snn.yaml` next to the config is used if it exists, else the conservative default; when no
+#          config is given, `sonata_config` of the descriptor names it. The command-line flags only override:
+#          `--dt`, `--neurons-per-thread`, `--class-column COL` and `--merge LABEL,LABEL=CLASS` (classes are the values of a node-type column; the descriptor's
+#          `population_by` otherwise),
+#          `--weight-function NAME=syn_weight|syn_weight_nsyns`, `--threads` (checked against `-t`), `--trial`.
+#          `$VARS` that the manifest leaves undefined are given by `--vars` (a JSON object) and `--var NAME=VALUE`
+#          (names with or without `$`). `--spikes POP=FILE` replaces the spike input of the virtual population POP. The text
+#          `{trial}` in any `--var` or `--spikes` value is replaced by `--trial` (a placeholder for datasets with one
+#          spike file per trial).
+#          Analysis (flags override the descriptor's `analysis:` block): `--population` is the SONATA population whose rates
+#          are written (default: the one with most simulated neurons), `--core-columns` and `--radius` select the core
+#          neurons (Euclidean norm of the node columns below the radius; every neuron is core when none is given),
+#          `--transient` ms are dropped from the rates (default 0).
 # Outputs: in `--out` (default: the current directory):
-#          `run_small_nll.json` (or `--output`): timers, peak RSS, counts, per-class median rates;
-#          `rates.tsv`: per-neuron rate (Hz, spikes after `--transient`) of every simulated neuron:
+#          `run.json` (or `--output`): timers, peak RSS, counts, per-class median rates;
+#          `rates.tsv`: per-neuron rate (Hz, spikes after the transient) of every simulated neuron of the analysed population:
 #              class, SONATA population, node id, core flag, rate;
 #          `spikes_core.h5`: SONATA spike file of the core neurons (population name as in the circuit);
 #          `spikes_all.h5`: spikes of all simulated neurons.
@@ -45,7 +38,7 @@
 # of the duration, divided by its simulated seconds: `steady_per_simulated_second`). `peak_rss_mib` is
 # the process peak (VmHWM); `rss_after_build_mib` is the resident size once the model is built.
 #
-# Compare with NEST with `compare_small_nll.jl` (criterion: Spearman >= 0.9 of per-neuron rates).
+# `--smoke` builds the synthetic fixture of the test suite and runs it. Compare with NEST with `compare_rates.jl`.
 # Nothing here runs NEST or modifies the network files.
 
 using SNNSonata
@@ -56,8 +49,8 @@ using Statistics
 using Printf
 
 if "--smoke" in ARGS
-    include(joinpath(@__DIR__, "..", "..", "test", "fixtures", "small_circuit.jl"))
-    include(joinpath(@__DIR__, "..", "..", "test", "fixtures", "glif_psc_network.jl"))
+    include(joinpath(@__DIR__, "..", "test", "fixtures", "small_circuit.jl"))
+    include(joinpath(@__DIR__, "..", "test", "fixtures", "glif_psc_network.jl"))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -65,10 +58,10 @@ end
 # ---------------------------------------------------------------------------------------
 
 function parse_arguments(args)
-    options = Dict{String,Any}("dt" => nothing, "descriptor" => nothing, "duration" => nothing, "trial" => 0, "transient" => 500.0,
-                               "radius" => 100.0, "out" => pwd(), "population" => "v1", "compile-ms" => 20.0,
+    options = Dict{String,Any}("dt" => nothing, "descriptor" => nothing, "duration" => nothing, "trial" => 0, "transient" => nothing,
+                               "radius" => nothing, "core-columns" => nothing, "out" => pwd(), "population" => nothing, "compile-ms" => 20.0,
                                "vars" => Dict{String,Any}(), "spikes" => Dict{String,String}(),
-                               "merge" => Dict{String,String}(), "weight-functions" => Dict{String,Symbol}(), "smoke" => false, "threads" => nothing,
+                               "merge" => Dict{String,String}(), "weight-functions" => Dict{String,Symbol}(), "class-column" => nothing, "smoke" => false, "threads" => nothing,
                                "output" => nothing, "neurons-per-thread" => nothing, "config" => nothing)
     i = 1
     while i <= length(args)
@@ -97,6 +90,8 @@ function parse_arguments(args)
                 for label in split(labels, ",")
                     options["merge"][String(label)] = String(class)
                 end
+            elseif key == "core-columns"
+                options[key] = String.(split(value, ","))
             elseif key in ("dt", "duration", "transient", "radius", "compile-ms")
                 options[key] = parse(Float64, value)
             elseif key == "neurons-per-thread"
@@ -114,7 +109,7 @@ function parse_arguments(args)
         i += 1
     end
     options["smoke"] || options["config"] !== nothing || options["descriptor"] !== nothing ||
-        error("usage: run_small_nll.jl [<run_config.json>] [--descriptor FILE] [options]")
+        error("usage: run_import.jl [<run_config.json>] [--descriptor FILE] [options]")
     return options
 end
 
@@ -162,16 +157,18 @@ function node_rates(spikes::PopulationSpikes, ids::AbstractVector{<:Integer}, du
     return counts ./ ((duration - transient) / 1000)
 end
 
-# Core flags of the nodes of a population, from the columns x and z of its groups (all core when missing).
-function core_flags(circuit, population, radius)
+# Core flags of the nodes of a population: the Euclidean norm of the node columns `columns` (read from the groups) is
+# below `radius`. Every node is core when there are no columns or no radius, or when a node's group lacks a column.
+function core_flags(circuit, population, columns, radius)
     pop = circuit.nodes[population]
     core = trues(length(pop.node_id))
+    (isempty(columns) || radius === nothing) && return Dict(id => true for id in pop.node_id)
     for i in eachindex(core)
         group = get(pop.groups, pop.node_group_id[i], nothing)
         group === nothing && continue
-        (haskey(group, "x") && haskey(group, "z")) || continue
+        all(c -> haskey(group, c), columns) || continue
         j = pop.node_group_index[i] + 1                     # SONATA group indices are 0-based
-        core[i] = hypot(group["x"][j], group["z"][j]) < radius
+        core[i] = sqrt(sum(abs2(group[c][j]) for c in columns)) < radius
     end
     return Dict(id => c for (id, c) in zip(pop.node_id, core))
 end
@@ -222,8 +219,13 @@ function main(args)
                                     lgn_multi = true)
         config, variables = fx.config, JSON.parsefile(fx.variables)
         options["duration"] === nothing && (options["duration"] = 1000.0)
-        options["transient"] = 100.0
+        options["transient"] === nothing && (options["transient"] = 100.0)
+        options["class-column"] = "pop_name"             # the fixture names its classes in this node-type column
     end
+    analysis = descriptor === nothing ? nothing : descriptor.analysis
+    options["transient"] = something(options["transient"], analysis === nothing ? nothing : analysis.transient, 0.0)
+    core_columns = something(options["core-columns"], analysis === nothing ? String[] : analysis.core_columns)
+    core_radius = options["radius"] !== nothing ? options["radius"] : (analysis === nothing ? nothing : analysis.core_radius)
 
     result = Dict{String,Any}("dt" => dt, "threads" => nthreads, "trial" => trial, "config" => config,
                               "descriptor" => descriptor_path)
@@ -238,6 +240,7 @@ function main(args)
                                                               layout = input_layout(descriptor, pop))[pop]
                                            for (pop, file) in options["spikes"])
     result["build_seconds"] = @elapsed net = build_network(circuit; dt, spikes, descriptor, merge_classes = options["merge"],
+                                                 class_column = options["class-column"],
                                                  weight_functions = options["weight-functions"])
     result["rss_after_build_mib"] = proc_mib("VmRSS")
     npt = options["neurons-per-thread"]
@@ -267,6 +270,18 @@ function main(args)
 
     # Record the spikes of the simulated populations only (the relays of LGN and background are not needed).
     population = options["population"]
+    population === nothing && analysis !== nothing && (population = analysis.population)
+    if population === nothing                       # the SONATA population with most simulated neurons
+        size_of = Dict{String,Int}()
+        for key in simulated
+            sonata = net.node_map[key][1]
+            size_of[sonata] = get(size_of, sonata, 0) + Int(net.model.pop[key].N)
+        end
+        population = first(sort!(collect(keys(size_of)); by = k -> (-size_of[k], k)))
+    end
+    result["population"] = population
+    result["core_columns"] = core_columns
+    result["core_radius"] = core_radius
     for key in simulated
         monitor!(net.model.pop[key], [:fire]; monitor_rate = 10SNNModels.Hz)
     end
@@ -283,7 +298,7 @@ function main(args)
     all_path = joinpath(out, "spikes_all.h5")
     write_spikes(all_path, net; overwrite = true)
     mine = read_spikes(all_path)
-    cores = core_flags(circuit, population, options["radius"])
+    cores = core_flags(circuit, population, core_columns, core_radius)
     ids = sort!(collect(keys(cores)))
     spikes_pop = mine[population]
     rates = node_rates(spikes_pop, ids, duration, options["transient"])
@@ -318,7 +333,7 @@ function main(args)
     result["median_rate_per_class_all_hz"] = Dict(
         cls => median([rate_of[id] for id in ids if class_of[id] == cls]) for cls in sort!(unique(values(class_of))))
 
-    output = something(options["output"], joinpath(out, "run_small_nll.json"))
+    output = something(options["output"], joinpath(out, "run.json"))
     open(output, "w") do io
         JSON.print(io, json_safe(result), 2)
     end
@@ -326,4 +341,4 @@ function main(args)
     return result
 end
 
-isdefined(@__MODULE__, :SMALL_NLL_NO_MAIN) || main(ARGS)      # tests define SMALL_NLL_NO_MAIN
+isdefined(@__MODULE__, :RUN_IMPORT_NO_MAIN) || main(ARGS)      # tests define RUN_IMPORT_NO_MAIN

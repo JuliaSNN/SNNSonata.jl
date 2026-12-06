@@ -1,6 +1,6 @@
 # Every ```julia block of README.md and of docs/src/*.md (plain blocks only;
 # @example and jldoctest blocks are run by the docs build), and every
-# examples/*.jl, runs without error in a fresh Julia process.
+# examples that need no data, runs without error in a fresh Julia process.
 #
 # The subprocess uses the active project: the package directory when the tests
 # are run with `julia --project test/runtests.jl`, the test environment under
@@ -26,8 +26,8 @@ function julia_blocks(path::AbstractString)
 end
 
 # Run a script in a fresh process from `dir`; on failure print its output.
-function runs(script::AbstractString, dir::AbstractString)
-    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) $script`
+function runs(script::AbstractString, dir::AbstractString, args::AbstractString...)
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) $script $args`
     out = IOBuffer()
     ok = success(pipeline(setenv(cmd, ENV; dir); stdout = out, stderr = out))
     ok || println(String(take!(out)))
@@ -51,8 +51,14 @@ for src in sources, (i, code) in enumerate(julia_blocks(src))
 end
 @test nblocks >= 1                                  # at least the README example
 
-for ex in filter(endswith(".jl"), readdir(joinpath(PKGDIR, "examples"); join = true))
-    @testset "$(basename(ex))" begin
-        @test runs(ex, sandbox)
-    end
+# Examples that run without data: the scripts that need a config or a mode argument (run_import.jl, compare_rates.jl,
+# glif_memory_and_delays.jl) are run with their own arguments or by the tests of the import.
+@testset "balanced_roundtrip.jl" begin
+    @test runs(joinpath(PKGDIR, "examples", "balanced_roundtrip.jl"), sandbox)
+end
+@testset "run_import.jl --smoke" begin
+    out = mkpath(joinpath(sandbox, "run_import_smoke"))
+    @test runs(joinpath(PKGDIR, "examples", "run_import.jl"), sandbox, "--smoke", "--duration", "200", "--out", out,
+               "--neurons-per-thread", "0")
+    @test isfile(joinpath(out, "run.json")) && isfile(joinpath(out, "rates.tsv"))
 end

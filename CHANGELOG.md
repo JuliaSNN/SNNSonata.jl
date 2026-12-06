@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Generality: no package default names a dataset. `class_column` defaults to none (every node type is its own class; `merge_classes`
+  needs a column), and `population_by` of the descriptor is optional. New optional `analysis:` block of the descriptor
+  (`SnnDescriptor.analysis`: population, core selection by node columns and radius, transient) for the examples. Examples
+  reorganised: generic `examples/run_import.jl` (output `run.json`), `examples/compare_rates.jl`,
+  `examples/glif_memory_and_delays.jl`; everything specific to the `small_nll` network is in `examples/small_nll/`
+  (descriptor, ICM sbatch, README with the measured results, HANDOFF.md).
 - GLIF import: descriptor key `nodes.<pop>.refractory_rounding: round|ceil` (`ceil` shifts `t_ref` to the NEST refractory step count; `nest_refractory_steps` follows NEST integer tic arithmetic). Run script: single-thread `neurons_per_thread: auto` skips the tuner (its table is NaN); JSON writers turn NaN/Inf into null.
 - GLIF import: YAML import descriptor `<circuit>.snn.yaml` (`read_descriptor`, `find_descriptor`, `build_network(...; descriptor)`, `read_spikes(...; layout)`): one place for class merge, receptor, weight, delay, grouping whitelist (`group_by`), ignored weight functions, spike formats, `dt`, `neurons_per_thread`; strict schema; replaces the column-signature rule; `examples/glif_psc_import/small_nll.snn.yaml`. Adds the dependency YAML.jl.
 - GLIF import: synapse objects are split only by dynamics-changing edge-type properties (model template, dynamics_params content without receptor_type/delay/weight/nsyns, plasticity columns); other edge-type columns are recorded and warned about once, not split on. `examples/glif_psc_import/run_small_nll.jl --neurons-per-thread auto|N` (sbatch `NPT`).
@@ -22,7 +28,7 @@ Improvements.
   overrides the type column.
 - `build_network` composes the model with positional containers (23 s to 0.1 s for 1920
   synapse objects); `SonataNetwork` carries a `report` of the import.
-- Examples `examples/glif_psc_import/` (`run_small_nll.jl` and `compare_small_nll.jl` with a Slurm file,
+- Examples `examples/glif_psc_import/` (now `examples/run_import.jl`, `examples/compare_rates.jl` and `examples/small_nll/`, see "Generality" above; `run_small_nll.jl` and `compare_small_nll.jl` with a Slurm file,
   `memory_and_delays.jl`) and a synthetic GLIF network generator for the tests.
 - SNNModels compat is `2.4`.
 

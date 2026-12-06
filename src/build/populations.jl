@@ -9,7 +9,7 @@
 # population per node type (an `IF` has a single parameter set; key `<pop>_<node_type_id>`
 # when a SONATA population has several types). Node types of model
 # `nest:glif_psc_double_alpha` are grouped by class (the node-type column `class_column`,
-# default `pop_name`, optionally relabelled by `merge_classes`): one `GLIF` population per
+# default: none, every node type is its own class; optionally relabelled by `merge_classes`): one `GLIF` population per
 # class with the parameter sets of its types as an `Indexed` table, one
 # `DoubleAlphaCurrentSynapse` per class. A GLIF type without the class column is its own class.
 # The polarity of the ports is derived from the signs of the edge weights, so the GLIF
@@ -70,11 +70,11 @@ Build every node population of `circuit` (in sorted name order). See the file he
 """
 function _build_populations(circuit, templates::AbstractDict, dt::Float64,
                             v_init::Union{Nothing,Real}; merge_classes::AbstractDict = Dict{String,String}(),
-                            class_column::AbstractString = "pop_name",
+                            class_column::Union{Nothing,AbstractString} = nothing,
                             rules::_GlifRules = _GlifRules(nothing, Dict{String,Symbol}()))
     built = _empty_population_build()
     options = (merge = Dict{String,String}(string(k) => string(v) for (k, v) in merge_classes),
-               column = String(class_column), dt = dt,
+               column = class_column === nothing ? nothing : String(class_column), dt = dt,
                refractory = rules.descriptor === nothing ? Dict{String,Symbol}() :
                             Dict(n => Symbol(d.refractory_rounding) for (n, d) in rules.descriptor.nodes))
     for name in sort!(collect(keys(circuit.nodes)))
@@ -240,6 +240,7 @@ end
 # Class label of a node type: the `class_column` value of its rows (relabelled by the merge
 # map), or `nothing` when the column is absent.
 function _class_label(pop, rows, options)
+    options.column === nothing && return nothing
     value = _uniform_attribute(pop, rows, options.column)
     value === nothing && return nothing
     value isa String || throw(ArgumentError(

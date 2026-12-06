@@ -66,13 +66,12 @@ println(net)
 - [`examples/balanced_roundtrip.jl`](examples/balanced_roundtrip.jl): an E/I network with a
   relayed spike input is exported, validated, re-imported and simulated; both models give the
   same spikes, which are written to a SONATA spike file.
-- [`examples/glif_psc_import/run_small_nll.jl`](examples/glif_psc_import/run_small_nll.jl) and
-  [`run_small_nll.sbatch`](examples/glif_psc_import/run_small_nll.sbatch): import a BMTK
-  network of NEST `glif_psc_double_alpha` neurons with `import_bmtk_config` (one GLIF population per
-  cell class), time it and write per-neuron rates; `compare_small_nll.jl` compares them with NEST
-  (cluster); `--smoke` runs the first on a synthetic network.
-  [`memory_and_delays.jl`](examples/glif_psc_import/memory_and_delays.jl) measures the import
-  memory and the cost of mixed delays.
+- [`examples/run_import.jl`](examples/run_import.jl) and [`compare_rates.jl`](examples/compare_rates.jl): import a BMTK
+  network of NEST `glif_psc_double_alpha` neurons with the import descriptor `<circuit>.snn.yaml` (one GLIF population per
+  cell class), time it, write per-neuron rates, and compare them with NEST; `--smoke` runs the first on a synthetic network.
+  [`examples/glif_memory_and_delays.jl`](examples/glif_memory_and_delays.jl) measures the import memory and the cost of mixed
+  delays. [`examples/small_nll/`](examples/small_nll/) holds the descriptor, Slurm file and measured results of a real network;
+  see [`examples/README.md`](examples/README.md).
 - [`bench/read_bench.jl`](bench/read_bench.jl): time of `read_circuit` and `build_network` on
   a circuit with 1e3 nodes and 1e5 edges.
 

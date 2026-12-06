@@ -26,6 +26,7 @@ SonataNetwork
 PointNeuronTemplate
 default_templates
 SnnDescriptor
+AnalysisDescriptor
 read_descriptor
 find_descriptor
 ```

@@ -1,10 +1,11 @@
-# Compare the per-neuron firing rates of a `run_small_nll.jl` run with the NEST spikes of the same trial.
+# Compare the per-neuron firing rates of a `run_import.jl` run with the NEST spikes of the same simulation.
 #
 # Run:
-#     julia --project=examples examples/glif_psc_import/compare_small_nll.jl <run_dir> <nest_spikes.h5> \
-#         [--population v1] [--output compare.json]
+#     julia --project=examples examples/compare_rates.jl <run_dir> <nest_spikes.h5> \
+#         [--population NAME] [--output compare.json]
 #
-# Inputs:  `<run_dir>`: output directory of run_small_nll.jl (`rates.tsv`, `run_small_nll.json`);
+# Inputs:  `<run_dir>`: output directory of run_import.jl (`rates.tsv`, `run.json`); the analysed population and the core
+#          neurons are those of that run (descriptor `analysis:` block or its flags);
 #          `<nest_spikes.h5>`: SONATA spike file written by NEST for the same trial. The window is
 #          that of the run: spikes after `transient_ms`, run length `duration_ms`. The class of every
 #          node id is read from `rates.tsv`.
@@ -61,7 +62,7 @@ end
 
 function main(args)
     positional = String[]
-    options = Dict{String,String}("population" => "v1")
+    options = Dict{String,String}()
     i = 1
     while i <= length(args)
         if startswith(args[i], "--")
@@ -72,11 +73,11 @@ function main(args)
         end
         i += 1
     end
-    length(positional) == 2 || error("usage: compare_small_nll.jl <run_dir> <nest_spikes.h5> [options]")
+    length(positional) == 2 || error("usage: compare_rates.jl <run_dir> <nest_spikes.h5> [options]")
     run_dir, nest_path = positional
-    population = options["population"]
-
-    run = JSON.parsefile(joinpath(run_dir, "run_small_nll.json"))
+    run = JSON.parsefile(joinpath(run_dir, "run.json"))
+    population = get(options, "population", get(run, "population", nothing))
+    population === nothing && error("the run does not name its population: pass --population")
     duration, transient = Float64(run["duration_ms"]), Float64(run["transient_ms"])
     mine = read_rates(joinpath(run_dir, "rates.tsv"))
     nest = read_spikes(nest_path; population)[population]

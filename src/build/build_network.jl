@@ -102,8 +102,8 @@ multi-receptor `SpikingSynapse`s onto a `DoubleAlphaCurrentSynapse` (see the doc
   `conditions.v_init`, else the SNNModels initialisation.
 - `spikes`: `Dict{String,PopulationSpikes}` replacing the inputs of virtual populations.
 - `class_column`, `merge_classes`: GLIF node types are grouped into one population per value of
-  the node-type column `class_column`; `merge_classes` maps labels to class names (for example
-  `Dict("e4Rorb" => "L4_Exc", "e4Scnn1a" => "L4_Exc")`). Types of one class must share their port
+  the node-type column `class_column` (default: none, every node type is its own class); `merge_classes` maps labels to class names (for example
+  `Dict("typeA1" => "A", "typeA2" => "A")`). Types of one class must share their port
   kinetics, model level flags and number of after-spike currents, else an `ArgumentError`.
 - `descriptor`: an [`SnnDescriptor`](@ref) or the path of a `.snn.yaml` file (see "GLIF import"): it gives the class
   merge and column, the weight, delay and receptor rules, the edge-type columns that split synapse objects, the
@@ -136,10 +136,13 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
                        descriptor::Union{Nothing,SnnDescriptor,AbstractString} = nothing)
     descriptor = descriptor isa AbstractString ? read_descriptor(descriptor) : descriptor
     descriptor === nothing || _check_descriptor(descriptor, circuit)
-    desc_merge, desc_column = descriptor === nothing ? (Dict{String,String}(), "pop_name") :
+    desc_merge, desc_column = descriptor === nothing ? (Dict{String,String}(), nothing) :
                               _descriptor_node_options(descriptor)
     merge_classes = merge!(desc_merge, Dict{String,String}(string(k) => string(v) for (k, v) in merge_classes))
-    class_column = something(class_column, desc_column)
+    class_column = class_column === nothing ? desc_column : class_column
+    isempty(merge_classes) || class_column !== nothing || throw(ArgumentError(
+        "merge_classes needs class_column (the node-type column whose values are merged), " *
+        "or population_by in the descriptor"))
     rules = _GlifRules(descriptor, Dict{String,Symbol}(string(k) => Symbol(v) for (k, v) in weight_functions))
     step = Float64(something(dt, descriptor === nothing ? nothing : descriptor.dt, _run_value(circuit, "dt"), 0.125))
     (isfinite(step) && step > 0) ||

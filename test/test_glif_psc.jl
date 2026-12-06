@@ -17,8 +17,9 @@ const GLIF_FX = write_glif_psc_network(GLIF_DIR; n_types = 4, classes = :by_base
 const GLIF_VARS = JSON.parsefile(GLIF_FX.variables)
 const GLIF_NTYPES = 4
 
-glif_import(fx = GLIF_FX, vars = GLIF_VARS; dt = 0.25, kwargs...) =
-    quiet(() -> import_bmtk_config(fx.config; dt, variables = vars, kwargs...))
+# The fixture names its classes in the node-type column `pop_name` (a package default does not exist).
+glif_import(fx = GLIF_FX, vars = GLIF_VARS; dt = 0.25, class_column = "pop_name", kwargs...) =
+    quiet(() -> import_bmtk_config(fx.config; dt, variables = vars, class_column, kwargs...))
 
 # Class (SNN key) of a V1 node id: classes are the base types of the fixture.
 glif_class_of(id) = Symbol(:class, 1 + (GLIF_FX.type_index[id + 1] - 1) % 3)
@@ -559,17 +560,17 @@ end
     dir = mktempdir()
     fx = write_glif_psc_network(dir)
     write_json(joinpath(dir, "components", "synaptic_models", "rec1.json"), Dict("receptor_type" => 3))
-    @test throws_with(() -> import_bmtk_config(fx.config; variables = JSON.parsefile(fx.variables)), "ports")
+    @test throws_with(() -> import_bmtk_config(fx.config; class_column = "pop_name", variables = JSON.parsefile(fx.variables)), "ports")
 
     # A repeated edge stays a separate synapse (nothing is merged): the file count.
     dir = mktempdir()
     fx = write_glif_psc_network(dir; multapse = true)
-    net = quiet(() -> import_bmtk_config(fx.config; dt = 0.25, variables = JSON.parsefile(fx.variables)))
+    net = quiet(() -> import_bmtk_config(fx.config; dt = 0.25, class_column = "pop_name", variables = JSON.parsefile(fx.variables)))
     @test sum(length(s.W) for s in values(net.model.syn)) ==
           length(fx.v1.sources) + length(fx.lgn.sources) + length(fx.bkg.sources)
 
     # A delay that rounds to zero steps is refused (NEST BadDelay).
-    @test throws_with(() -> quiet(() -> import_bmtk_config(GLIF_FX.config; dt = 3.0, variables = GLIF_VARS)),
+    @test throws_with(() -> quiet(() -> import_bmtk_config(GLIF_FX.config; dt = 3.0, class_column = "pop_name", variables = GLIF_VARS)),
                       "shorter than one step")
 end
 
@@ -589,7 +590,7 @@ end
     @test other.simulation["inputs"]["LGN_spikes"]["input_file"] == "/a/spikes.h5"
     # t_ref that is not a multiple of dt: one warning that names NEST's rounding.
     @test_logs (:warn, r"ceil\(t_ref/dt\)") match_mode = :any import_bmtk_config(
-        GLIF_FX.config; dt = 0.3, variables = GLIF_VARS)
+        GLIF_FX.config; dt = 0.3, class_column = "pop_name", variables = GLIF_VARS)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -667,7 +668,7 @@ end
     # Without a descriptor the conservative default applies, with a warning.
     logger = Test.TestLogger()
     Base.CoreLogging.with_logger(logger) do
-        build_network(circuit; weight_functions = Dict("weight_function_recurrent" => :syn_weight))
+        build_network(circuit; class_column = "pop_name", weight_functions = Dict("weight_function_recurrent" => :syn_weight))
     end
     @test any(r -> occursin("no import descriptor", string(r.message)), logger.logs)
     # The dt keyword overrides the descriptor.
@@ -769,9 +770,9 @@ end
 end
 
 @testset "run script: single-thread auto tuning is skipped, JSON has no NaN" begin
-    script = joinpath(@__DIR__, "..", "examples", "glif_psc_import", "run_small_nll.jl")
+    script = joinpath(@__DIR__, "..", "examples", "run_import.jl")
     m = Module(:SmallNll)
-    Core.eval(m, :(const SMALL_NLL_NO_MAIN = true))
+    Core.eval(m, :(const RUN_IMPORT_NO_MAIN = true))
     Base.include(m, script)
     # One thread: no tuning (the tuner would return NaN), threading off, recorded.
     result = Dict{String,Any}()
@@ -785,4 +786,43 @@ end
     text = JSON.json(m.json_safe(table))
     @test occursin("\"us_per_step\":null", text) && occursin("\"speedup\":null", text) && occursin("\"x\":null", text)
     SNNModels.set_neurons_per_thread!(0)
+end
+
+@testset "no dataset defaults: classes need an explicit column" begin
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 4, classes = :by_base, variants = true, n_v1 = 40)
+    circuit = read_circuit(fx.config; variables = JSON.parsefile(fx.variables))
+    # Without class_column (and without a descriptor) every node type is a class of its own.
+    net = quiet(() -> build_network(circuit))
+    @test keys(net.model.pop) == (:bkg, :lgn, :v1_100, :v1_101, :v1_102, :v1_103)
+    # merge_classes without a column to merge on is an error, not a silent guess.
+    @test throws_with(() -> quiet(() -> build_network(circuit; merge_classes = Dict("class1" => "A"))), "class_column")
+    # A descriptor merge needs population_by.
+    text = replace(glif_descriptor_text(merge = "{A: [class1, class2]}"), "population_by: pop_name, " => "")
+    @test throws_with(() -> SNNSonata.parse_descriptor(SNNSonata.YAML.load(text)), "population_by")
+end
+
+@testset "shipped descriptor examples/small_nll/small_nll.snn.yaml parses" begin
+    path = joinpath(@__DIR__, "..", "examples", "small_nll", "small_nll.snn.yaml")
+    d = read_descriptor(path)
+    @test sort!(collect(keys(d.nodes))) == ["bkg", "lgn", "v1"]
+    @test d.nodes["v1"].population_by == "pop_name"
+    @test d.nodes["v1"].merge == Dict(label => "L4_Exc" for label in ("e4Nr5a1", "e4Rorb", "e4Scnn1a", "e4other"))
+    @test d.nodes["v1"].refractory_rounding == "round" && d.nodes["lgn"].model == "spike_source"
+    @test sort!(collect(keys(d.edges))) == ["bkg_to_v1", "lgn_to_v1", "v1_to_v1"]
+    e = d.edges["v1_to_v1"]
+    @test e.group_by == ["model_template"] && !e.multiply_by_nsyns && e.receptor_base == 1 && e.rounding == "nest_nearest"
+    @test d.edges["lgn_to_v1"].ignore_weight_function == ["weight_function_lgn"] && d.edges["lgn_to_v1"].keep_multi_edges
+    @test d.edges["bkg_to_v1"].group_by == ["model_template"]                      # inherited through the merge key
+    @test d.inputs == Dict("lgn" => "sonata_spikes", "bkg" => "bmtk_legacy_spikes")
+    @test d.dt == 0.25 && d.neurons_per_thread === :auto
+    @test d.analysis.population == "v1" && d.analysis.core_columns == ["x", "z"] &&
+          d.analysis.core_radius == 100.0 && d.analysis.transient == 500.0
+    # The analysis block is strict.
+    bad(text) = SNNSonata.parse_descriptor(SNNSonata.YAML.load(text))
+    base = glif_descriptor_text()
+    @test bad(base * "analysis: {population: v1, core: {columns: [x], radius: 5}, transient: 10}").analysis.core_radius == 5.0
+    @test throws_with(() -> bad(base * "analysis: {pop: v1}"), "pop")
+    @test throws_with(() -> bad(base * "analysis: {core: {columns: [x]}}"), "radius")
+    @test throws_with(() -> bad(base * "analysis: {core: {columns: [x], radius: -1}}"), "radius")
 end

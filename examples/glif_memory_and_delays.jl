@@ -2,9 +2,9 @@
 #
 # Run (one process per measurement: the peak RSS only grows within a process; the fixture
 # is written by a separate `write` process so that its memory does not count):
-#     julia --project=examples examples/glif_psc_import/memory_and_delays.jl write <dir> <n_v1> <k_total> [n_types] [per_edge_delays]
-#     julia --project=examples examples/glif_psc_import/memory_and_delays.jl memory <dir>
-#     julia --project=examples -t 1 examples/glif_psc_import/memory_and_delays.jl delays <dir> <common|mixed>
+#     julia --project=examples examples/glif_memory_and_delays.jl write <dir> <n_v1> <k_total> [n_types] [per_edge_delays]
+#     julia --project=examples examples/glif_memory_and_delays.jl memory <dir>
+#     julia --project=examples -t 1 examples/glif_memory_and_delays.jl delays <dir> <common|mixed>
 #
 # Inputs:  `mode`; `<dir>`: directory of the fixture; the number of V1 neurons, the total
 #          in-degree `k_total` (V1 + LGN + background, split 60/30/10 %) and the number of node
@@ -27,8 +27,8 @@ using HDF5
 using JSON
 using Random
 
-include(joinpath(@__DIR__, "..", "..", "test", "fixtures", "small_circuit.jl"))
-include(joinpath(@__DIR__, "..", "..", "test", "fixtures", "glif_psc_network.jl"))
+include(joinpath(@__DIR__, "..", "test", "fixtures", "small_circuit.jl"))
+include(joinpath(@__DIR__, "..", "test", "fixtures", "glif_psc_network.jl"))
 
 # Current resident set size (MiB) from /proc (Linux); `Sys.maxrss()` is useless here because
 # the compiled packages already set a peak of more than 1 GiB.
