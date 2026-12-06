@@ -1,35 +1,39 @@
-# Import the BMTK/SONATA point-neuron network `small_nll` (NEST `glif_psc_double_alpha`),
-# run it in SNNModels, time it and compare its activity with the NEST spikes of the same trial.
+# Import the BMTK/SONATA point-neuron network `small_nll` (NEST `glif_psc_double_alpha`) as one
+# GLIF population per cell class, run it in SNNModels and time every stage.
 #
-# Run (one process; threads from JULIA_NUM_THREADS, see run_small_nll.sbatch):
-#     julia --project=examples -t $JULIA_NUM_THREADS examples/glif_psc_import/run_small_nll.jl \
-#         <run_config.json> [--vars vars.json] [--var NAME=VALUE ...] [--dt 0.25] [--tstop 3000] \
-#         [--reps 3] [--nest-spikes nest_spikes.h5] [--transient 500] [--radius 100] \
-#         [--out dir] [--population v1]
+# Run (one process; Julia threads are fixed at start: `-t N`, see run_small_nll.sbatch):
+#     julia --project=examples -t 8 examples/glif_psc_import/run_small_nll.jl <run_config.json> \
+#         [--vars vars.json] [--var NAME=VALUE ...] [--spikes POP=FILE ...] [--merge LABEL,LABEL=CLASS ...] \
+#         [--threads 8] [--dt 0.25] [--duration 3000] [--trial 0] [--transient 500] [--radius 100] \
+#         [--compile-ms 20] [--population v1] [--out dir] [--output run.json]
 #     julia --project=examples examples/glif_psc_import/run_small_nll.jl --smoke [--out dir]
 #
-# Inputs:  `<run_config.json>`: BMTK run config (manifest, components, networks, inputs, run;
-#          no circuit_config.json). Its `$VARS` that the manifest does not define are given by
-#          `--vars` (a JSON object) and `--var NAME=VALUE`; the names are written with or
-#          without the leading `$`. `--nest-spikes`: SONATA spike file written by NEST for the
-#          same trial. Core neurons are those with sqrt(x^2 + z^2) < `--radius` um (x, z from
-#          the V1 nodes file; the whole population when the columns are missing).
-#          `--smoke`: generate the synthetic fixture (test/fixtures) and run on it; no NEST
-#          comparison.
-# Outputs: in `--out` (default: the current directory) `spikes.h5` (SONATA spike file of the
-#          last repetition) and `timings.json`, one line also printed to stdout:
-#          timings (read, build, compile, wall seconds per repetition and per simulated
-#          second, median and spread), peak RSS, the delay histogram in steps of the run dt
-#          (and the maximum delay), counts, rates and, with NEST spikes, the comparison.
+# Inputs:  `<run_config.json>`: BMTK run config (manifest, components, networks, inputs, run; no
+#          circuit_config.json). `$VARS` that the manifest leaves undefined are given by `--vars` (a
+#          JSON object) and `--var NAME=VALUE` (names with or without `$`). `--spikes POP=FILE`
+#          replaces the spike input of the virtual population POP (SONATA spike file; use it when
+#          the trial's LGN and background files are not those named by the config). The text
+#          `{trial}` in any `--var`, `--spikes` value is replaced by `--trial`. `--merge` (repeatable)
+#          relabels node-type classes: `--merge e4Nr5a1,e4Rorb,e4Scnn1a,e4other=L4_Exc` makes the four
+#          L4 excitatory labels one class (19 populations for small_nll). Classes are the values of the
+#          node-type column `pop_name`. `--threads` must equal the Julia threads (`-t`); it is checked.
+#          Core neurons are those of `--population` with sqrt(x^2 + z^2) < `--radius` um (x, z from the
+#          node file; all neurons when the columns are missing). `--smoke` writes a synthetic fixture
+#          (test/fixtures) and runs it.
+# Outputs: in `--out` (default: the current directory):
+#          `run_small_nll.json` (or `--output`): timers, peak RSS, counts, per-class median rates;
+#          `rates.tsv`: per-neuron rate (Hz, spikes after `--transient`) of every simulated neuron:
+#              class, SONATA population, node id, core flag, rate;
+#          `spikes_core.h5`: SONATA spike file of the core neurons (population name as in the circuit);
+#          `spikes_all.h5`: spikes of all simulated neurons.
+#          The JSON is also printed (one line) on stdout.
 #
-# ---------------------------------------------------------------------------------------
-# CRITERION, fixed before the comparison is run
-# ---------------------------------------------------------------------------------------
-# Spearman correlation of the per-neuron firing rates (core neurons, spikes after
-# `--transient` ms) between SNNModels and NEST >= 0.9: "matches NEST activity". Below 0.9 the
-# run is reported as not matching, whatever the value. Per-type median rates, mean rates and
-# the mean CV-ISI are reported next to it without a threshold.
+# Timers (seconds, separate): `read` (read_circuit), `build` (build_network), `compile` (the first
+# simulation of `--compile-ms` ms, which includes the JIT compilation of the step), `steady` (the rest
+# of the duration, divided by its simulated seconds: `steady_per_simulated_second`). `peak_rss_mib` is
+# the process peak (VmHWM); `rss_after_build_mib` is the resident size once the model is built.
 #
+# Compare with NEST with `compare_small_nll.jl` (criterion: Spearman >= 0.9 of per-neuron rates).
 # Nothing here runs NEST or modifies the network files.
 
 using SNNSonata
@@ -38,9 +42,7 @@ using HDF5
 using JSON
 using Statistics
 using Printf
-using Random
 
-# The synthetic fixture of `--smoke`, included at top level so that main sees its functions.
 if "--smoke" in ARGS
     include(joinpath(@__DIR__, "..", "..", "test", "fixtures", "small_circuit.jl"))
     include(joinpath(@__DIR__, "..", "..", "test", "fixtures", "glif_psc_network.jl"))
@@ -50,12 +52,12 @@ end
 # Arguments
 # ---------------------------------------------------------------------------------------
 
-# Options of the command line as a Dict; `vars` collects the `--var NAME=VALUE` pairs.
 function parse_arguments(args)
-    options = Dict{String,Any}("dt" => 0.25, "tstop" => nothing, "reps" => 3, "transient" => 500.0,
-                               "radius" => 100.0, "out" => pwd(), "population" => "v1",
-                               "vars" => Dict{String,Any}(), "smoke" => false,
-                               "nest-spikes" => nothing, "config" => nothing)
+    options = Dict{String,Any}("dt" => 0.25, "duration" => nothing, "trial" => 0, "transient" => 500.0,
+                               "radius" => 100.0, "out" => pwd(), "population" => "v1", "compile-ms" => 20.0,
+                               "vars" => Dict{String,Any}(), "spikes" => Dict{String,String}(),
+                               "merge" => Dict{String,String}(), "smoke" => false, "threads" => nothing,
+                               "output" => nothing, "config" => nothing)
     i = 1
     while i <= length(args)
         arg = args[i]
@@ -72,9 +74,17 @@ function parse_arguments(args)
                 for (name, text) in JSON.parsefile(value)
                     options["vars"][lstrip(String(name), '$')] = text
                 end
-            elseif key in ("dt", "tstop", "transient", "radius")
+            elseif key == "spikes"
+                name, text = split(value, "="; limit = 2)
+                options["spikes"][String(name)] = String(text)
+            elseif key == "merge"
+                labels, class = split(value, "="; limit = 2)
+                for label in split(labels, ",")
+                    options["merge"][String(label)] = String(class)
+                end
+            elseif key in ("dt", "duration", "transient", "radius", "compile-ms")
                 options[key] = parse(Float64, value)
-            elseif key == "reps"
+            elseif key in ("trial", "threads")
                 options[key] = parse(Int, value)
             elseif haskey(options, key)
                 options[key] = value
@@ -90,31 +100,27 @@ function parse_arguments(args)
     return options
 end
 
+with_trial(text, trial) = replace(String(text), "{trial}" => string(trial))
+
 # ---------------------------------------------------------------------------------------
-# Statistics
+# Process memory (Linux)
 # ---------------------------------------------------------------------------------------
 
-# Average ranks (ties share the mean rank).
-function ranks(x::AbstractVector{<:Real})
-    order = sortperm(x)
-    r = zeros(Float64, length(x))
-    i = 1
-    while i <= length(x)
-        j = i
-        while j < length(x) && x[order[j+1]] == x[order[i]]
-            j += 1
-        end
-        r[order[i:j]] .= (i + j) / 2
-        i = j + 1
+# `VmHWM` (peak) or `VmRSS` (current) of this process, MiB; NaN where /proc is missing.
+function proc_mib(field)
+    isfile("/proc/self/status") || return NaN
+    for line in eachline("/proc/self/status")
+        startswith(line, field * ":") && return parse(Float64, split(line)[2]) / 1024
     end
-    return r
+    return NaN
 end
 
-# Spearman correlation; NaN when one side is constant.
-spearman(a, b) = cor(ranks(a), ranks(b))
+# ---------------------------------------------------------------------------------------
+# Statistics and spikes
+# ---------------------------------------------------------------------------------------
 
-# Firing rate (Hz) of each node of `ids` from spike (id, time) pairs after `transient` ms.
-function node_rates(spikes::PopulationSpikes, ids::AbstractVector{<:Integer}, tstop, transient)
+# Firing rate (Hz) of each id of `ids` from spikes after `transient` ms of a run of `duration` ms.
+function node_rates(spikes::PopulationSpikes, ids::AbstractVector{<:Integer}, duration, transient)
     index = Dict(id => i for (i, id) in enumerate(ids))
     counts = zeros(Int, length(ids))
     for (id, t) in zip(spikes.node_ids, spikes.timestamps)
@@ -122,57 +128,21 @@ function node_rates(spikes::PopulationSpikes, ids::AbstractVector{<:Integer}, ts
         i = get(index, id, 0)
         i > 0 && (counts[i] += 1)
     end
-    return counts ./ ((tstop - transient) / 1000)
+    return counts ./ ((duration - transient) / 1000)
 end
 
-# Mean CV of the inter-spike intervals of the nodes with at least 3 spikes after `transient`.
-function mean_cv_isi(spikes::PopulationSpikes, ids, transient)
-    trains = Dict(id => Float64[] for id in ids)
-    for (id, t) in zip(spikes.node_ids, spikes.timestamps)
-        t >= transient && haskey(trains, id) && push!(trains[id], t)
-    end
-    cvs = Float64[]
-    for train in values(trains)
-        length(train) >= 3 || continue
-        isi = diff(sort(train))
-        push!(cvs, std(isi) / mean(isi))
-    end
-    return isempty(cvs) ? NaN : mean(cvs)
-end
-
-# ---------------------------------------------------------------------------------------
-# Network files
-# ---------------------------------------------------------------------------------------
-
-# Node ids, node type ids and core flags of a node population, from the circuit (the columns x
-# and z of the node groups; every node is core when they are missing).
-function node_attributes(circuit, population, radius)
+# Core flags of the nodes of a population, from the columns x and z of its groups (all core when missing).
+function core_flags(circuit, population, radius)
     pop = circuit.nodes[population]
-    n = length(pop.node_id)
-    core = trues(n)
-    for i in 1:n
+    core = trues(length(pop.node_id))
+    for i in eachindex(core)
         group = get(pop.groups, pop.node_group_id[i], nothing)
         group === nothing && continue
         (haskey(group, "x") && haskey(group, "z")) || continue
-        j = pop.node_group_index[i] + 1          # SONATA group indices are 0-based
+        j = pop.node_group_index[i] + 1                     # SONATA group indices are 0-based
         core[i] = hypot(group["x"][j], group["z"][j]) < radius
     end
-    return (ids = pop.node_id, type_ids = pop.node_type_id, core = core)
-end
-
-# ---------------------------------------------------------------------------------------
-# Delay histogram of the run
-# ---------------------------------------------------------------------------------------
-
-# Delay histogram in steps, summed over the edge populations of the report.
-function delay_histogram(report)
-    histogram = Dict{Int,Int}()
-    for stats in values(report)
-        for (steps, count) in get(stats, "delay_steps", Dict{Int,Int}())
-            histogram[steps] = get(histogram, steps, 0) + count
-        end
-    end
-    return histogram
+    return Dict(id => c for (id, c) in zip(pop.node_id, core))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -183,95 +153,109 @@ function main(args)
     options = parse_arguments(args)
     dt = options["dt"]
     out = mkpath(options["out"])
+    trial = options["trial"]
+    nthreads = Threads.nthreads()
+    options["threads"] === nothing || options["threads"] == nthreads ||
+        error("--threads $(options["threads"]) but Julia runs $nthreads threads: start julia with -t $(options["threads"])")
 
-    config, variables = options["config"], options["vars"]
+    config, variables = options["config"], Dict{String,Any}(k => with_trial(v, trial) for (k, v) in options["vars"])
     if options["smoke"]
-        fx = write_glif_psc_network(mktempdir(); n_v1 = 2000, n_lgn = 400, n_bkg = 20, k_v1 = 30,
-                                    k_lgn = 15, k_bkg = 5, n_types = 6, tstop = 1000.0, dt)
+        fx = write_glif_psc_network(mktempdir(); n_v1 = 2000, n_lgn = 400, n_bkg = 20, k_v1 = 30, k_lgn = 15,
+                                    k_bkg = 5, n_types = 6, tstop = 1000.0, dt, classes = :by_base, variants = true,
+                                    lgn_multi = true)
         config, variables = fx.config, JSON.parsefile(fx.variables)
-        options["tstop"] === nothing && (options["tstop"] = 1000.0)
+        options["duration"] === nothing && (options["duration"] = 1000.0)
         options["transient"] = 100.0
     end
 
-    timings = Dict{String,Any}("dt" => dt, "threads" => Threads.nthreads())
+    result = Dict{String,Any}("dt" => dt, "threads" => nthreads, "trial" => trial, "config" => config)
+    result["read_seconds"] = @elapsed circuit = read_circuit(config; variables)
+    duration = options["duration"] === nothing ? something(SNNSonata._run_value(circuit, "tstop"), 3000.0) :
+               options["duration"]
+    result["duration_ms"] = duration
+    result["transient_ms"] = options["transient"]
 
-    timings["read_seconds"] = @elapsed circuit = read_circuit(config; variables)
-    tstop = options["tstop"] === nothing ? something(SNNSonata._run_value(circuit, "tstop"), 3000.0) : options["tstop"]
-    timings["tstop"] = tstop
+    spikes = isempty(options["spikes"]) ? nothing :
+             Dict{String,PopulationSpikes}(pop => read_spikes(with_trial(file, trial); population = pop)[pop]
+                                           for (pop, file) in options["spikes"])
+    result["build_seconds"] = @elapsed net = build_network(circuit; dt, spikes, merge_classes = options["merge"])
+    result["rss_after_build_mib"] = proc_mib("VmRSS")
 
-    # Compile: a throwaway build and a short simulation.
-    timings["compile_seconds"] = @elapsed begin
-        warm = build_network(circuit; dt)
-        monitor!(warm.model.pop, [:fire])
-        sim!(warm.model, 10 * dt; dt = Float32(dt))
+    # Counts.
+    simulated = [key for key in keys(net.model.pop) if !(net.model.pop[key] isa SNNModels.Identity)]
+    result["populations"] = length(net.model.pop)
+    result["simulated_populations"] = length(simulated)
+    result["population_sizes"] = Dict(String(k) => Int(net.model.pop[k].N) for k in sort!(simulated))
+    result["synapse_objects"] = length(net.model.syn)
+    result["synapses_stored"] = sum(length(s.W) for s in values(net.model.syn))
+    histogram = Dict{Int,Int}()
+    for r in values(net.report), (steps, count) in get(r, "delay_steps", Dict{Int,Int}())
+        histogram[steps] = get(histogram, steps, 0) + count
     end
-    warm = nothing
-    GC.gc()
+    result["delay_steps_histogram"] = Dict(string(k) => v for (k, v) in sort!(collect(histogram)))
+    result["max_delay_steps"] = maximum((get(r, "max_delay_steps", 0) for r in values(net.report)); init = 0)
+    result["edge_report"] = Dict(name => Dict(k => v for (k, v) in r if k != "delay_steps")
+                                 for (name, r) in net.report)
 
-    # Repetitions on fresh builds: the stimuli are tied to the absolute time.
-    build_seconds, wall_seconds = Float64[], Float64[]
-    net = nothing
-    for _ in 1:options["reps"]
-        net = nothing
-        GC.gc()
-        push!(build_seconds, @elapsed net = build_network(circuit; dt))
-        monitor!(net.model.pop, [:fire])
-        push!(wall_seconds, @elapsed sim!(net.model, tstop; dt = Float32(dt)))
-    end
-    timings["build_seconds"] = build_seconds
-    timings["wall_seconds"] = wall_seconds
-    per_second = wall_seconds ./ (tstop / 1000)
-    timings["wall_per_simulated_second_median"] = median(per_second)
-    timings["wall_per_simulated_second_min"] = minimum(per_second)
-    timings["wall_per_simulated_second_max"] = maximum(per_second)
-    histogram = delay_histogram(net.report)
-    timings["delay_steps_histogram"] = Dict(string(k) => v for (k, v) in sort!(collect(histogram)))
-    timings["max_delay_steps"] = isempty(histogram) ? 0 : maximum(keys(histogram))
-    timings["synapse_objects"] = length(net.model.syn)
-    timings["synapses_stored"] = sum(length(s.W) for s in values(net.model.syn))
-    timings["peak_rss_mib"] = Sys.maxrss() / 2^20
-
-    spikes_path = joinpath(out, "spikes.h5")
-    write_spikes(spikes_path, net; overwrite = true)
-
-    # Activity and comparison with NEST.
+    # Record the spikes of the simulated populations only (the relays of LGN and background are not needed).
     population = options["population"]
-    mine = read_spikes(spikes_path; population = population)[population]
-    attributes = node_attributes(circuit, population, options["radius"])
-    ids = attributes === nothing ? sort!(unique(mine.node_ids)) : attributes.ids
-    core = attributes === nothing ? trues(length(ids)) : attributes.core
-    core_ids = ids[core]
-    transient = options["transient"]
-    rates = node_rates(mine, core_ids, tstop, transient)
-    timings["core_neurons"] = length(core_ids)
-    timings["spikes"] = length(mine.timestamps)
-    timings["mean_rate_hz"] = mean(rates)
-    timings["mean_cv_isi"] = mean_cv_isi(mine, core_ids, transient)
+    for key in simulated
+        monitor!(net.model.pop[key], [:fire]; monitor_rate = 10SNNModels.Hz)
+    end
 
-    if options["nest-spikes"] !== nothing
-        nest = read_spikes(options["nest-spikes"]; population = population)[population]
-        nest_rates = node_rates(nest, core_ids, tstop, transient)
-        rho = spearman(rates, nest_rates)
-        timings["nest"] = Dict{String,Any}("mean_rate_hz" => mean(nest_rates), "mean_cv_isi" => mean_cv_isi(nest, core_ids, transient),
-                               "spikes" => length(nest.timestamps), "spearman_rates" => rho,
-                               "matches_nest_activity" => rho >= 0.9)
-        if attributes !== nothing && attributes.type_ids !== nothing
-            types = attributes.type_ids[core]
-            per_type = Dict{String,Any}()
-            for t in sort!(unique(types))
-                mask = types .== t
-                per_type[string(t)] = Dict("snn_median_hz" => median(rates[mask]),
-                                           "nest_median_hz" => median(nest_rates[mask]), "neurons" => count(mask))
-            end
-            timings["nest"]["per_type_median_rate"] = per_type
+    # First simulation: includes the compilation of the step.
+    compile_ms = min(options["compile-ms"], duration)
+    result["compile_seconds"] = @elapsed sim!(net.model, compile_ms; dt = Float32(dt))
+    steady_ms = duration - compile_ms
+    result["steady_seconds"] = steady_ms > 0 ? (@elapsed sim!(net.model, steady_ms; dt = Float32(dt))) : NaN
+    result["steady_per_simulated_second"] = result["steady_seconds"] / (steady_ms / 1000)
+    result["peak_rss_mib"] = proc_mib("VmHWM")
+
+    # Spikes and rates.
+    all_path = joinpath(out, "spikes_all.h5")
+    write_spikes(all_path, net; overwrite = true)
+    mine = read_spikes(all_path)
+    cores = core_flags(circuit, population, options["radius"])
+    ids = sort!(collect(keys(cores)))
+    spikes_pop = mine[population]
+    rates = node_rates(spikes_pop, ids, duration, options["transient"])
+    rate_of = Dict(id => r for (id, r) in zip(ids, rates))
+    core_ids = [id for id in ids if cores[id]]
+    keep = [cores[id] for id in spikes_pop.node_ids]
+    write_spikes(joinpath(out, "spikes_core.h5"),
+                 Dict(population => PopulationSpikes(spikes_pop.node_ids[keep], spikes_pop.timestamps[keep]));
+                 overwrite = true)
+
+    class_of = Dict{Int,String}()
+    for key in simulated
+        sonata, node_ids = net.node_map[key]
+        sonata == population && for id in node_ids
+            class_of[id] = String(key)
         end
     end
-
-    open(joinpath(out, "timings.json"), "w") do io
-        JSON.print(io, timings)
+    open(joinpath(out, "rates.tsv"), "w") do io
+        println(io, "class\tpopulation\tnode_id\tcore\trate_hz")
+        for id in ids
+            println(io, class_of[id], "\t", population, "\t", id, "\t", cores[id] ? 1 : 0, "\t", rate_of[id])
+        end
     end
-    println(JSON.json(timings))
-    return timings
+    core_rates = [rate_of[id] for id in core_ids]
+    result["core_neurons"] = length(core_ids)
+    result["spikes_core"] = count(keep)
+    result["median_rate_core_hz"] = median(core_rates)
+    result["mean_rate_core_hz"] = mean(core_rates)
+    result["median_rate_per_class_core_hz"] = Dict(
+        cls => median([rate_of[id] for id in core_ids if class_of[id] == cls])
+        for cls in sort!(unique(values(class_of))) if any(id -> class_of[id] == cls, core_ids))
+    result["median_rate_per_class_all_hz"] = Dict(
+        cls => median([rate_of[id] for id in ids if class_of[id] == cls]) for cls in sort!(unique(values(class_of))))
+
+    output = something(options["output"], joinpath(out, "run_small_nll.json"))
+    open(output, "w") do io
+        JSON.print(io, result, 2)
+    end
+    println(JSON.json(Dict(k => v for (k, v) in result if k != "edge_report")))
+    return result
 end
 
 main(ARGS)

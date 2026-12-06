@@ -16,7 +16,7 @@
 #   delays: wall time per simulated step (ms) for the same network with all delays equal
 #           (`common`: every delay set to 1.0 ms, constant-delay spike ring) or as written
 #           (`mixed`: `n_types^2` edge types with up to 53 distinct delays, one delay per
-#           synapse when a block holds several), the number of synapse objects, the maximum
+#           synapse in the multi-receptor object), the number of synapse objects, the maximum
 #           delay in steps (ring buffer length), and the model build time.
 #
 # Fixture: test/fixtures/glif_psc_network.jl (written to a temporary directory).
@@ -137,7 +137,7 @@ function delays(dir, mode)
     # Run: a warm-up step, then 400 steps (100 ms) timed.
     sim!(net.model, 1.0; dt = Float32(net.dt))
     t_run = @elapsed sim!(net.model, 100.0; dt = Float32(net.dt))
-    n_single = count(s -> length(s.param.delaytime) == 1, values(net.model.syn))
+    n_single = count(s -> length(unique(s.param.delaytime)) == 1, values(net.model.syn))
     max_steps = maximum(r["max_delay_steps"] for r in values(net.report))
     println(JSON.json(Dict("mode" => "delays-$mode", "synapse_objects" => n_syn,
         "synapses_stored" => stored, "objects_with_one_delay" => n_single,

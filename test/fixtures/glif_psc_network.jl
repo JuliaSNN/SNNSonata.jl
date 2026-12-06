@@ -23,7 +23,7 @@ using Random
 
 # Dynamics of the three V1 node types (NEST glif_psc_double_alpha, GLIF 3 = LIF-ASC).
 # Potentials mV, C pF, g nS, t_ref ms, asc_decay 1/ms, asc_amps pA.
-function glif_fixture_dynamics(type_index::Integer)
+function glif_fixture_dynamics(type_index::Integer; variant::Integer = 0)
     base = Dict{String,Any}(
         "spike_dependent_threshold" => false, "after_spike_currents" => true,
         "adapting_threshold" => false,
@@ -33,6 +33,9 @@ function glif_fixture_dynamics(type_index::Integer)
         "asc_init" => [0.0, 0.0], "asc_decay" => [0.003 * type_index, 0.1], "asc_r" => [1.0, 1.0],
         "asc_amps" => [-9.0 * type_index, -30.0 * type_index])
     ports = [2, 3, 2][type_index]
+    # A variant keeps the port kinetics and changes the neuron parameters (same class, other set).
+    base["V_th"] -= 2.0variant; base["C_m"] += 7.0variant; base["g"] += 0.5variant
+    base["t_ref"] += 0.25variant; base["asc_amps"] = base["asc_amps"] .* (1 + 0.3variant)
     base["tau_syn_fast"] = [2.0 + 0.5k + 0.1type_index for k in 1:ports]
     base["tau_syn_slow"] = [6.0 + 1.5k + 0.2type_index for k in 1:ports]
     base["amp_slow"] = [0.3 - 0.05k + 0.02type_index for k in 1:ports]
@@ -50,13 +53,17 @@ const GLIF_FIXTURE_TYPES = glif_fixture_types(3)
 # ---------------------------------------------------------------------------------------
 
 # Edge type of a v1 -> v1 edge from source type index a to target type index b (1-based):
-# a distinct delay for every pair, receptor port 1 or 2 (every type has at least two ports).
+# a distinct delay for every pair, receptor port 1 or 2 (every type has at least two ports); port 2
+# carries inhibitory (negative) weights, port 1 excitatory ones, as in small_nll where a port is one
+# presynaptic group (which source group has port 2 depends on the target type: two permutations).
 glif_fixture_v1_edge_type(a, b, n_types = 3) = 100 + n_types * (a - 1) + (b - 1)
 glif_fixture_v1_delay(a, b, n_types = 3) = round(0.88 + 0.04 * ((n_types * (a - 1) + b - 1) * 7 % 53); digits = 3)
 glif_fixture_v1_port(a, b) = 1 + (a + b) % 2
 
 const GLIF_FIXTURE_LGN_EDGE_TYPE = (100, 1.7, 1)
-const GLIF_FIXTURE_BKG_EDGE_TYPE = (100, 1.0, 2)
+# Second LGN edge type of `lgn_multi = true`: (id, delay ms, port, file); weights differ per edge.
+const GLIF_FIXTURE_LGN_EDGE_TYPE_2 = (101, 1.62, 1, "lgn_rec2.json")
+const GLIF_FIXTURE_BKG_EDGE_TYPE = (100, 1.0, 1)
 
 # ---------------------------------------------------------------------------------------
 # Writer
@@ -84,19 +91,26 @@ end
 """
     write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8, k_lgn = 6,
                            k_bkg = 2, n_types = 3, tstop = 200.0, dt = 0.25, seed = 1,
-                           multapse = false, delay_dataset = false) -> NamedTuple
+                           multapse = false, delay_dataset = false, classes = :per_type,
+                           variants = false, lgn_multi = false) -> NamedTuple
 
 Write the network and one run config under `dir`; `k_*` is the mean in-degree of every V1
 neuron from V1, LGN and background; `n_types` V1 node types (parameters cycle through the
 three base types) give `n_types^2` v1 -> v1 edge types with 53 distinct delays.
 `delay_dataset = true` writes a per-edge `delay` dataset in the v1 edges (the edge-type delay
-plus 0, 0.25 or 0.5 ms), so that one block holds several delays. `multapse = true` repeats the first V1 edge. Returns the
+plus 0, 0.25 or 0.5 ms), so that one block holds several delays. `multapse = true` repeats the first V1 edge.
+`classes = :by_base` gives node types that share a base type (type `t` and `t + 3`) the same
+`pop_name` class, so that they merge into one GLIF population; `variants = true` gives type `t`
+the neuron parameters of its base type shifted by `(t - 1) ÷ 3` (same kinetics, other parameter
+set). `lgn_multi = true` adds a second LGN edge type (other delay, same port) and 1 to 3 extra
+edges with other weights for a third of the LGN pairs (several SONATA edges per pair). Returns the
 paths (`config`, `variables`, `lgn_spikes`, `bkg_spikes`), the node type of every V1 row and
 the edge lists (`v1`, `lgn`, `bkg`: sources, targets, types, weights, nsyns, delays).
 """
 function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8, k_lgn = 6,
                                 k_bkg = 2, n_types = 3, tstop = 200.0, dt = 0.25, seed = 1, multapse = false,
-                                delay_dataset = false)
+                                delay_dataset = false, classes = :per_type, variants = false,
+                                lgn_multi = false)
     rng = Xoshiro(seed)
     net = joinpath(dir, "network")
     mkpath(net)
@@ -114,7 +128,8 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
     end
     write_lines(joinpath(net, "v1_node_types.csv"),
                 ["node_type_id model_type model_template dynamics_params pop_name";
-                 ["$id point_process nest:glif_psc_double_alpha $file class$id" for (id, file, _) in types]])
+                 ["$id point_process nest:glif_psc_double_alpha $file class$(classes == :by_base ? 1 + (t - 1) % 3 : id)"
+                  for (t, (id, file, _)) in enumerate(types)]])
     for (name, n) in (("lgn", n_lgn), ("bkg", n_bkg))
         h5open(joinpath(net, "$(name)_nodes.h5"), "w") do file
             fixture_root_attributes!(file)
@@ -135,7 +150,7 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
     end
     v1 = glif_fixture_assemble(rng, v1_blocks, (blk -> glif_fixture_v1_edge_type(blk.a, blk.b, n_types)),
                                (blk -> glif_fixture_v1_delay(blk.a, blk.b, n_types)),
-                               (blk -> blk.a % 3 == 0 ? -1.0 : 1.0); nsyns_column = false)
+                               (blk -> glif_fixture_v1_port(blk.a, blk.b) == 2 ? -1.0 : 1.0); nsyns_column = false)
     multapse && length(v1.sources) > 0 &&
         glif_fixture_repeat_first!(v1)
     delay_dataset && (v1 = merge(v1, (delays = v1.delays .+ 0.25 .* rand(rng, 0:2, length(v1.delays)),)))
@@ -146,6 +161,7 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
     bkg = glif_fixture_assemble(rng, bkg_block, (_ -> GLIF_FIXTURE_BKG_EDGE_TYPE[1]),
                                 (_ -> GLIF_FIXTURE_BKG_EDGE_TYPE[2]), (_ -> 1.0); nsyns_column = true)
 
+    lgn_multi && (lgn = glif_fixture_add_lgn_multi(rng, lgn))
     v1_extra = Dict{String,Any}("n_syns_" => rand(rng, 1:5, length(v1.sources)))
     delay_dataset && (v1_extra["delay"] = v1.delays)
     glif_fixture_write_edges(net, "v1_v1_edges.h5", "v1_to_v1", "v1", "v1", v1; extra = v1_extra)
@@ -158,16 +174,20 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
                  ["$(glif_fixture_v1_edge_type(a, b, n_types)) t$b t$a $(glif_fixture_v1_delay(a, b, n_types)) rec$(glif_fixture_v1_port(a, b)).json static_synapse"
                   for a in 1:n_types for b in 1:n_types]])
     write_lines(joinpath(net, "lgn_v1_edge_types.csv"),
-                ["edge_type_id target_query source_query delay dynamics_params model_template",
-                 "100 * * $(GLIF_FIXTURE_LGN_EDGE_TYPE[2]) rec$(GLIF_FIXTURE_LGN_EDGE_TYPE[3]).json static_synapse"])
+                ["edge_type_id target_query source_query delay dynamics_params model_template";
+                 "100 * * $(GLIF_FIXTURE_LGN_EDGE_TYPE[2]) rec$(GLIF_FIXTURE_LGN_EDGE_TYPE[3]).json static_synapse";
+                 lgn_multi ? ["101 * * $(GLIF_FIXTURE_LGN_EDGE_TYPE_2[2]) $(GLIF_FIXTURE_LGN_EDGE_TYPE_2[4]) static_synapse"] : String[]])
     write_lines(joinpath(net, "bkg_v1_edge_types.csv"),
                 ["edge_type_id target_query source_query delay dynamics_params model_template",
                  "100 * * $(GLIF_FIXTURE_BKG_EDGE_TYPE[2]) rec$(GLIF_FIXTURE_BKG_EDGE_TYPE[3]).json static_synapse"])
 
     # ---- components --------------------------------------------------------------------
     for (t, (_, file, _)) in enumerate(types)
-        write_json(joinpath(dir, "components", "cell_models", file), glif_fixture_dynamics(1 + (t - 1) % 3))
+        write_json(joinpath(dir, "components", "cell_models", file),
+                   glif_fixture_dynamics(1 + (t - 1) % 3; variant = variants ? (t - 1) ÷ 3 : 0))
     end
+    write_json(joinpath(dir, "components", "synaptic_models", GLIF_FIXTURE_LGN_EDGE_TYPE_2[4]),
+               Dict("receptor_type" => GLIF_FIXTURE_LGN_EDGE_TYPE_2[3]))
     for k in 1:3
         write_json(joinpath(dir, "components", "synaptic_models", "rec$k.json"),
                    Dict("receptor_type" => k))
@@ -195,6 +215,23 @@ function glif_fixture_assemble(rng, blocks, type_of, delay_of, sign_of; nsyns_co
     weights = signs .* 20 .* (0.5 .+ rand(rng, length(sources)))
     nsyns = rand(rng, 1:4, length(sources))
     order = sortperm(Int64.(targets) .* (maximum(sources) + 1) .+ Int64.(sources))
+    return (sources = sources[order], targets = targets[order], types = types[order],
+            weights = weights[order], nsyns = nsyns[order], delays = delays[order])
+end
+
+# LGN edges of the second edge type and extra edges on a third of the pairs: every pair that gets
+# extras ends up with 2 to 4 SONATA edges of different weights (some under the second edge type).
+function glif_fixture_add_lgn_multi(rng, lgn)
+    sources, targets, types = copy(lgn.sources), copy(lgn.targets), copy(lgn.types)
+    weights, nsyns, delays = copy(lgn.weights), copy(lgn.nsyns), copy(lgn.delays)
+    for p in 1:3:length(lgn.sources), _ in 1:rand(rng, 1:3)
+        second = rand(rng, Bool)
+        push!(sources, lgn.sources[p]); push!(targets, lgn.targets[p])
+        push!(types, second ? GLIF_FIXTURE_LGN_EDGE_TYPE_2[1] : GLIF_FIXTURE_LGN_EDGE_TYPE[1])
+        push!(weights, 20 * (0.5 + rand(rng))); push!(nsyns, 1)
+        push!(delays, second ? GLIF_FIXTURE_LGN_EDGE_TYPE_2[2] : GLIF_FIXTURE_LGN_EDGE_TYPE[2])
+    end
+    order = sortperm(Int64.(targets) .* (maximum(sources) + 1) .+ Int64.(sources); alg = Base.Sort.DEFAULT_STABLE)
     return (sources = sources[order], targets = targets[order], types = types[order],
             weights = weights[order], nsyns = nsyns[order], delays = delays[order])
 end

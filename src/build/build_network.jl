@@ -19,8 +19,8 @@ Fields: `model` (the SNNModels `compose` NamedTuple, run it with `sim!`); `node_
 (SNN population key => (SONATA population, SONATA node id of each neuron 1..N)); `dt`
 (ms, from the simulation config or 0.125); `tstop` (ms, from `run.tstop`, or `nothing`);
 `report` (counts of the import: for every edge population built onto GLIF double-alpha
-populations the number of edges, blocks and synapses, dropped self-connections, merged
-repeated edges and the delay histogram in steps; empty for other networks).
+populations the number of edges, synapse objects, stored synapses, self-connections (kept),
+edge-type groups and the delay histogram in steps; empty for other networks).
 
 # Example
 ```jldoctest
@@ -82,6 +82,7 @@ end
 """
     build_network(circuit::SonataCircuit; templates = default_templates(), dt = nothing,
                   default_delay = 1.0, v_init = nothing, spikes = nothing,
+                  merge_classes = Dict(), class_column = "pop_name",
                   name = "sonata") -> SonataNetwork
     build_network(config_path; kwargs...)
 
@@ -89,8 +90,10 @@ Build an SNNModels model from a SONATA circuit: virtual populations become `Iden
 relays driven by their spike inputs, point-neuron populations become one `IF` population
 per node type (through `templates`, or exactly for `snn:IF` node types), edges become
 static `SpikingSynapse`s with per-synapse delays. Node types of model
-`nest:glif_psc_double_alpha` become `GLIF` populations and their edges a fast and a slow alpha
-receptor per NEST port (see the documentation page "GLIF import").
+`nest:glif_psc_double_alpha` become one `GLIF` population per class (the node-type column
+`class_column`, relabelled by `merge_classes`) with heterogeneous parameters, and their edges
+multi-receptor `SpikingSynapse`s onto a `DoubleAlphaCurrentSynapse` (see the documentation page
+"GLIF import").
 
 - `dt` (ms): defaults to `run.dt` of the simulation config, else 0.125; used by the weight
   scale of delta-synapse templates and stored in the result.
@@ -98,6 +101,10 @@ receptor per NEST port (see the documentation page "GLIF import").
 - `v_init`: initial membrane potential of every simulated neuron; defaults to
   `conditions.v_init`, else the SNNModels initialisation.
 - `spikes`: `Dict{String,PopulationSpikes}` replacing the inputs of virtual populations.
+- `class_column`, `merge_classes`: GLIF node types are grouped into one population per value of
+  the node-type column `class_column`; `merge_classes` maps labels to class names (for example
+  `Dict("e4Rorb" => "L4_Exc", "e4Scnn1a" => "L4_Exc")`). Types of one class must share their port
+  kinetics, model level flags and number of after-spike currents, else an `ArgumentError`.
 
 # Example
 ```jldoctest
@@ -117,14 +124,17 @@ SonataNetwork(1 populations, 1 synapses, 0 stimuli, dt = 0.125 ms)
 function build_network(circuit::SonataCircuit; templates::AbstractDict = default_templates(),
                        dt::Union{Nothing,Real} = nothing, default_delay::Real = 1.0,
                        v_init::Union{Nothing,Real} = nothing,
-                       spikes::Union{Nothing,AbstractDict} = nothing, name::AbstractString = "sonata")
+                       spikes::Union{Nothing,AbstractDict} = nothing, name::AbstractString = "sonata",
+                       merge_classes::AbstractDict = Dict{String,String}(),
+                       class_column::AbstractString = "pop_name")
     step = Float64(something(dt, _run_value(circuit, "dt"), 0.125))
     (isfinite(step) && step > 0) ||
         throw(ArgumentError("dt must be a positive finite number of ms, got $step"))
     (isfinite(default_delay) && default_delay >= 0) ||
         throw(ArgumentError("default_delay must be a finite number of ms >= 0, got $default_delay"))
 
-    built = _build_populations(circuit, templates, step, _initial_potential(circuit, v_init))
+    built = _build_populations(circuit, templates, step, _initial_potential(circuit, v_init);
+                               merge_classes, class_column)
     synapses = _build_synapses(circuit, built, step, Float64(default_delay))
     stimuli = _build_inputs(circuit, built, spikes)
 
@@ -153,7 +163,7 @@ build_network(config_path::AbstractString; kwargs...) = build_network(read_circu
 
 Write the spikes recorded in `net.model` (populations with a `:fire` record) under their
 SONATA population names and node ids (`net.node_map`): the SNN populations a SONATA
-population was split into (one per node type) are written together. Keywords as for the
+population was split into (one per node type or class) are written together. Keywords as for the
 `Dict` method.
 """
 function write_spikes(path::AbstractString, net::SonataNetwork; kwargs...)

@@ -5,10 +5,15 @@
 #          and ids), and, per SONATA population, the SNN key and local index of every row
 #          (used to map edges), plus the weight scale of every SNN population.
 #
-# Virtual populations become `Identity` relays. Simulated populations become one population
-# per node type (an `IF`, or a `GLIF` for `nest:glif_psc_double_alpha`): an SNNModels
-# population has a single parameter set, while a SONATA population can mix node types (key
-# `<pop>_<node_type_id>` when there is more than one).
+# Virtual populations become `Identity` relays. Simulated populations become one `IF`
+# population per node type (an `IF` has a single parameter set; key `<pop>_<node_type_id>`
+# when a SONATA population has several types). Node types of model
+# `nest:glif_psc_double_alpha` are grouped by class (the node-type column `class_column`,
+# default `pop_name`, optionally relabelled by `merge_classes`): one `GLIF` population per
+# class with the parameter sets of its types as an `Indexed` table, one
+# `DoubleAlphaCurrentSynapse` per class. A GLIF type without the class column is its own class.
+# The polarity of the ports is derived from the signs of the edge weights, so the GLIF
+# populations are constructed after a scan of the edges (`_scan_glif_polarity`).
 
 # ---------------------------------------------------------------------------------------
 # Result of this step
@@ -21,7 +26,7 @@ function _empty_population_build()
             row_key = Dict{String,Vector{Symbol}}(),      # SONATA pop => SNN key of each row
             row_local = Dict{String,Vector{Int}}(),       # SONATA pop => local index of each row
             weight_scale = Dict{Symbol,Float64}(),        # SNN key => template weight scale
-            ports = Dict{Symbol,Vector{Float64}}(),       # GLIF key => amp_slow of every port
+            glif = Dict{Symbol,Any}(),                    # GLIF key => `_GlifPending` (class awaiting construction)
             refractory = Tuple{Symbol,Float64}[],         # GLIF key, t_ref where NEST and SNN steps differ
             stats = Dict{String,Any}(),                   # counts reported by the synapse step
             virtual = Set{String}())                      # names of virtual SONATA pops
@@ -64,17 +69,21 @@ end
 Build every node population of `circuit` (in sorted name order). See the file header.
 """
 function _build_populations(circuit, templates::AbstractDict, dt::Float64,
-                            v_init::Union{Nothing,Real})
+                            v_init::Union{Nothing,Real}; merge_classes::AbstractDict = Dict{String,String}(),
+                            class_column::AbstractString = "pop_name")
     built = _empty_population_build()
+    options = (merge = Dict{String,String}(string(k) => string(v) for (k, v) in merge_classes),
+               column = String(class_column))
     for name in sort!(collect(keys(circuit.nodes)))
         pop = circuit.nodes[name]
         _check_fits_int32(length(pop.node_id), "nodes of population $name")
         if _population_is_virtual(pop)
             _add_virtual!(built, pop)
         else
-            _add_simulated!(built, pop, circuit, templates, dt, v_init)
+            _add_simulated!(built, pop, circuit, templates, dt, v_init, options)
         end
     end
+    _construct_glif_populations!(built, circuit, dt, v_init)
     _warn_refractory(built, dt)
     return built
 end
@@ -142,22 +151,28 @@ function _register_rows!(built, pop::NodePopulation, key::Symbol, rows::Vector{I
 end
 
 # ---------------------------------------------------------------------------------------
-# Simulated populations: one IF per node type
+# Simulated populations: one IF per node type, one GLIF per class
 # ---------------------------------------------------------------------------------------
 
-function _add_simulated!(built, pop::NodePopulation, circuit, templates, dt, v_init)
+function _add_simulated!(built, pop::NodePopulation, circuit, templates, dt, v_init, options)
     type_ids = sort!(unique(pop.node_type_id))
+    glif_types = Int[]
     for type_id in type_ids
         rows = findall(==(type_id), pop.node_type_id)
+        template = _uniform_attribute(pop, rows, "model_template")
+        if template == GLIF_DOUBLE_ALPHA_TEMPLATE
+            push!(glif_types, type_id)
+            continue
+        end
         key = length(type_ids) == 1 ? Symbol(pop.name) : Symbol(pop.name, "_", type_id)
         _claim_key!(built, key, pop.name, type_id)
-        neurons, scale, glif = _build_node_type(pop, rows, key, circuit, templates, dt)
+        neurons, scale = _build_node_type(pop, rows, key, circuit, templates, dt)
         v_init === nothing || (neurons.v .= v_init)
         built.populations[key] = neurons
         built.weight_scale[key] = scale
-        glif === nothing || _register_glif!(built, key, glif, dt)
         _register_rows!(built, pop, key, rows)
     end
+    isempty(glif_types) || _add_glif_classes!(built, pop, circuit, glif_types, length(type_ids), options)
     return built
 end
 
@@ -170,8 +185,7 @@ function _uniform_attribute(pop::NodePopulation, rows, name)
     return only(values)
 end
 
-# Build the population of one node type; return it, its weight scale and, for GLIF
-# double-alpha types, the `GlifDoubleAlphaType` (else `nothing`).
+# Build the `IF` population of one node type; return it and its weight scale.
 function _build_node_type(pop, rows, key, circuit, templates, dt)
     template_name = _uniform_attribute(pop, rows, "model_template")
     template_name isa String ||
@@ -180,16 +194,13 @@ function _build_node_type(pop, rows, key, circuit, templates, dt)
     dynamics_file = _uniform_attribute(pop, rows, "dynamics_params")
     overrides = _per_node_parameters(pop, rows)
 
-    template_name == GLIF_DOUBLE_ALPHA_TEMPLATE &&
-        return _build_glif_node_type(pop, rows, key, circuit, dynamics_file, overrides)
-
     if template_name == "snn:IF"
         # Exact SNNModels description: per-node values would silently differ from the file.
         isempty(overrides) ||
             throw(ArgumentError("node population $(pop.name): per-node dynamics_params are not " *
                                 "allowed for snn:IF node types"))
         path = _dynamics_path(circuit, dynamics_file, pop)
-        return _deserialize_if(_read_json(path), length(rows), path), 1.0, nothing
+        return _deserialize_if(_read_json(path), length(rows), path), 1.0
     end
 
     template = get(templates, template_name, nothing)
@@ -204,36 +215,93 @@ function _build_node_type(pop, rows, key, circuit, templates, dt)
     neurons = IF(; N = length(rows), param = parts.param, synapse = parts.synapse,
                  spike = parts.spike, name = String(key))
     neurons.I .= parts.I
-    return neurons, parts.weight_scale, nothing
+    return neurons, parts.weight_scale
 end
 
 # ---------------------------------------------------------------------------------------
-# GLIF double-alpha node types
+# GLIF double-alpha classes
 # ---------------------------------------------------------------------------------------
 
-# The dynamics file is read as a whole (its values are numbers, flags and arrays). Per-node
-# HDF5 values `dynamics_params/<p>` that are equal within the type override the file.
-function _build_glif_node_type(pop, rows, key, circuit, dynamics_file, overrides)
-    where = "population $(pop.name), node type $(pop.node_type_id[first(rows)])"
-    params = dynamics_file === nothing ? Dict{String,Any}() :
-             _read_json(_dynamics_path(circuit, dynamics_file, pop))
-    merge!(params, overrides)
-    glif = _glif_double_alpha_type(params, where)
-
-    neurons = GLIF(; N = length(rows), param = glif.param, synapse = glif.synapse,
-                   VFT = Vector{_GLIF_FLOAT}, name = String(key))
-    glif.v_init === nothing || (neurons.v .= glif.v_init)
-    return neurons, 1.0, glif
+# A class collected from the node types, awaiting construction: the SONATA rows (ascending), the
+# type spec and label of every node type of the class, and the row in that table of each neuron.
+struct _GlifPending
+    popname::String
+    rows::Vector{Int}
+    specs::Vector{GlifTypeSpec}
+    labels::Vector{String}
+    index::Vector{Int}
+    n_ports::Int
 end
 
-# Keep the receptor amplitudes of a GLIF type for the synapse step, and note a refractory
-# period that NEST (rounds up to whole steps) and SNNModels (rounds to the nearest) count
-# differently.
-function _register_glif!(built, key::Symbol, glif::GlifDoubleAlphaType, dt::Real)
-    built.ports[key] = glif.amp_slow
-    t_ref = Float64(glif.param.t_ref)
-    nest_steps = cld(round(Int, t_ref / 0.001), max(1, round(Int, dt / 0.001)))
-    nest_steps == round(Int, t_ref / dt) || push!(built.refractory, (key, t_ref))
+# Class label of a node type: the `class_column` value of its rows (relabelled by the merge
+# map), or `nothing` when the column is absent.
+function _class_label(pop, rows, options)
+    value = _uniform_attribute(pop, rows, options.column)
+    value === nothing && return nothing
+    value isa String || throw(ArgumentError(
+        "node population $(pop.name): $(options.column) of node type $(pop.node_type_id[first(rows)]) " *
+        "is not a string"))
+    return get(options.merge, value, value)
+end
+
+# Group the GLIF node types `type_ids` of `pop` by class and register one pending population
+# per class; the SNN key is the class label (`<pop>_<type id>` or the population name for types
+# without class label).
+function _add_glif_classes!(built, pop, circuit, type_ids, n_types, options)
+    classes = Dict{Symbol,Vector{Int}}()
+    for type_id in type_ids
+        rows = findall(==(type_id), pop.node_type_id)
+        label = _class_label(pop, rows, options)
+        key = label !== nothing ? Symbol(label) :
+              n_types == 1 ? Symbol(pop.name) : Symbol(pop.name, "_", type_id)
+        push!(get!(Vector{Int}, classes, key), type_id)
+    end
+    for key in sort!(collect(keys(classes)))
+        _claim_key!(built, key, pop.name, nothing)
+        types = classes[key]
+        rows = sort!(reduce(vcat, [findall(==(t), pop.node_type_id) for t in types]))
+        index_of_type = Dict(t => i for (i, t) in enumerate(types))
+        index = [index_of_type[pop.node_type_id[row]] for row in rows]
+        specs, labels = GlifTypeSpec[], String[]
+        for type_id in types
+            type_rows = findall(==(type_id), pop.node_type_id)
+            where = "population $(pop.name), node type $type_id"
+            dynamics_file = _uniform_attribute(pop, type_rows, "dynamics_params")
+            params = dynamics_file === nothing ? Dict{String,Any}() :
+                     _read_json(_dynamics_path(circuit, dynamics_file, pop))
+            merge!(params, _per_node_parameters(pop, type_rows))
+            push!(specs, _glif_type_spec(params, where))
+            push!(labels, string(type_id))
+        end
+        built.glif[key] = _GlifPending(pop.name, rows, specs, labels, index, n_ports(first(specs)))
+        built.weight_scale[key] = 1.0
+        _register_rows!(built, pop, key, rows)
+    end
+    return built
+end
+
+# Construct the GLIF populations of the pending classes, with the polarity of the ports read
+# from the edge weights.
+function _construct_glif_populations!(built, circuit, dt, v_init)
+    isempty(built.glif) && return built
+    polarity = _scan_glif_polarity(circuit, built)
+    for key in sort!(collect(keys(built.glif)))
+        pending = built.glif[key]
+        class = _glif_class(pending.specs, pending.labels, pending.index, polarity[key],
+                            "population $(pending.popname), class $key")
+        neurons = GLIF(; N = length(pending.rows), param = class.param, synapse = class.synapse,
+                       VFT = Vector{_GLIF_FLOAT}, name = String(key))
+        for (set, v_m) in enumerate(class.v_init)
+            v_m === nothing || (neurons.v[pending.index .== set] .= v_m)
+        end
+        v_init === nothing || (neurons.v .= v_init)
+        built.populations[key] = neurons
+        for spec in pending.specs
+            t_ref = Float64(spec.param.t_ref)
+            nest_steps = cld(round(Int, t_ref / 0.001), max(1, round(Int, dt / 0.001)))
+            nest_steps == round(Int, t_ref / dt) || push!(built.refractory, (key, t_ref))
+        end
+    end
     return built
 end
 

@@ -1,16 +1,18 @@
 # GLIF point neurons with double-alpha synapses (`nest:glif_psc_double_alpha`).
 #
-# Inputs:  the parsed dynamics parameters of one node type (the JSON object BMTK passes to
-#          `nest.Create`: potentials, ASC arrays and, per receptor port, `tau_syn_fast`,
-#          `tau_syn_slow` and `amp_slow`).
-# Outputs: a `GlifDoubleAlphaType`: the `GLIFParameter`, the `AlphaCurrentSynapse` with two
-#          alpha receptors per NEST port, the relative slow amplitudes and the initial
-#          potential.
+# Inputs:  the parsed dynamics parameters of the node types of one class (the JSON object BMTK
+#          passes to `nest.Create`: potentials, ASC arrays and, per receptor port,
+#          `tau_syn_fast`, `tau_syn_slow` and `amp_slow`).
+# Outputs: a `GlifClass`: one `GLIFParameter` table (a row per node type) with the row of
+#          every neuron (`Indexed` parameters), and one `DoubleAlphaCurrentSynapse` with one
+#          port per NEST `receptor_type`.
 #
-# A NEST port k is the pair of receptors `fast<k>` (time constant `tau_syn_fast[k]`) and
-# `slow<k>` (`tau_syn_slow[k]`). A spike of weight w on port k is delivered with weight w to
-# `fast<k>` and `amp_slow[k] * w` to `slow<k>` (see `build/glif_synapses.jl`), which gives the
-# NEST current w * (alpha(t; fast) + amp_slow * alpha(t; slow)).
+# A class is a set of node types that share the port kinetics (tau_syn_fast, tau_syn_slow,
+# amp_slow) and the model level; their neuron parameters (V_th, g, E_L, C_m, t_ref, ASC) may
+# differ and become table rows. A NEST connection on port k with weight w is one synapse of
+# a multi-receptor `SpikingSynapse` with receptor index k and weight w (see
+# `build/glif_synapses.jl`); the port gives the NEST current
+# w * (alpha(t; fast) + amp_slow * alpha(t; slow)).
 
 # ---------------------------------------------------------------------------------------
 # Constants
@@ -28,22 +30,29 @@ const _GLIF_DEFAULT_AMP_SLOW = [0.3]
 const _GLIF_FLOAT = Float32
 
 # ---------------------------------------------------------------------------------------
-# Type
+# Types
 # ---------------------------------------------------------------------------------------
 
-# Everything the builder needs for one node type.
-struct GlifDoubleAlphaType
+# One node type: its neuron parameters and its port kinetics.
+struct GlifTypeSpec
     param::GLIFParameter
-    synapse::AlphaCurrentSynapse
-    amp_slow::Vector{Float64}         # relative amplitude of the slow alpha, one per port
+    tau_fast::Vector{Float64}         # one per port
+    tau_slow::Vector{Float64}
+    amp_slow::Vector{Float64}
     v_init::Union{Nothing,Float64}    # `V_m` of the dynamics file (mV), if any
 end
 
-n_ports(t::GlifDoubleAlphaType) = length(t.amp_slow)
+n_ports(t::GlifTypeSpec) = length(t.amp_slow)
 
-# Receptor names of port `k`.
-_fast_receptor(k::Integer) = Symbol(:fast, k)
-_slow_receptor(k::Integer) = Symbol(:slow, k)
+# One class: the merged node types, as the arguments of `GLIF` and its synapse.
+struct GlifClass
+    param::GLIFParameter              # `Indexed` over the table of types (scalar when all equal)
+    synapse::DoubleAlphaCurrentSynapse
+    n_ports::Int
+    n_sets::Int                       # rows of the parameter table (one per node type)
+    kinetics::NamedTuple              # (tau_fast, tau_slow, amp_slow), vectors of n_ports
+    v_init::Vector{Union{Nothing,Float64}}   # per row of the table
+end
 
 # ---------------------------------------------------------------------------------------
 # Parsing
@@ -60,14 +69,14 @@ function _number_vector(value, name::AbstractString, where)
 end
 
 """
-    _glif_double_alpha_type(params, where) -> GlifDoubleAlphaType
+    _glif_type_spec(params, where) -> GlifTypeSpec
 
-Build the neuron parameters and the synapse of one node type from its dynamics parameters
-`params` (`String` keys). The model level is chosen by the three NEST flags
-(`after_spike_currents`, ...), all false when absent, as in NEST. The receptor arrays must
-have equal length and positive entries (NEST `BadProperty` otherwise).
+Parse the dynamics parameters `params` (`String` keys) of one node type. The model level is
+chosen by the three NEST flags (`after_spike_currents`, ...), all false when absent, as in
+NEST. The receptor arrays must have equal length and positive entries (NEST `BadProperty`
+otherwise).
 """
-function _glif_double_alpha_type(params::AbstractDict, where::AbstractString)
+function _glif_type_spec(params::AbstractDict, where::AbstractString)
     tau_fast = _number_vector(get(params, "tau_syn_fast", _GLIF_DEFAULT_TAU_FAST), "tau_syn_fast", where)
     tau_slow = _number_vector(get(params, "tau_syn_slow", _GLIF_DEFAULT_TAU_SLOW), "tau_syn_slow", where)
     amp_slow = _number_vector(get(params, "amp_slow", _GLIF_DEFAULT_AMP_SLOW), "amp_slow", where)
@@ -85,14 +94,42 @@ function _glif_double_alpha_type(params::AbstractDict, where::AbstractString)
         err isa ArgumentError || rethrow()
         throw(ArgumentError("$where: $(err.msg)"))
     end
-
-    # Receptors in the order fast1, slow1, fast2, slow2, ...
-    ports = length(amp_slow)
-    taus = [tau for k in 1:ports for tau in (tau_fast[k], tau_slow[k])]
-    names = Tuple(name for k in 1:ports for name in (_fast_receptor(k), _slow_receptor(k)))
-    synapse = AlphaCurrentSynapse(; VFT = Vector{_GLIF_FLOAT}, τ = _GLIF_FLOAT.(taus), names = names)
-
     v_m = get(params, "V_m", nothing)
-    v_init = v_m isa Real ? Float64(v_m) : nothing
-    return GlifDoubleAlphaType(param, synapse, amp_slow, v_init)
+    return GlifTypeSpec(param, tau_fast, tau_slow, amp_slow, v_m isa Real ? Float64(v_m) : nothing)
+end
+
+# Level flags and number of after-spike currents: what the sets of one table must share.
+_glif_shape(t::GlifTypeSpec) = (t.param.spike_dependent_threshold, t.param.after_spike_currents,
+                                t.param.adapting_threshold, length(t.param.asc_k))
+
+"""
+    _glif_class(specs, labels, index, polarity, where) -> GlifClass
+
+Merge the node types `specs` (labelled by `labels`, for messages) into one class; neuron `i`
+has the parameter set `specs[index[i]]`. Refuses
+(ArgumentError) when two types differ in port kinetics, number of ports, model level flags or
+number of after-spike currents: such types cannot share one `DoubleAlphaCurrentSynapse` or one
+parameter table. `polarity` is the per-port `:exc`/`:inh` vector (or `nothing`).
+"""
+function _glif_class(specs::Vector{GlifTypeSpec}, labels::Vector{String}, index::Vector{Int}, polarity,
+                     where::AbstractString)
+    first_spec = first(specs)
+    for (spec, label) in zip(specs, labels)
+        for field in (:tau_fast, :tau_slow, :amp_slow)
+            getfield(spec, field) == getfield(first_spec, field) || throw(ArgumentError(
+                "$where: node types $(first(labels)) and $label have different $field " *
+                "($(getfield(first_spec, field)) vs $(getfield(spec, field))): they cannot be merged " *
+                "into one class (one receptor kinetics per class)"))
+        end
+        _glif_shape(spec) == _glif_shape(first_spec) || throw(ArgumentError(
+            "$where: node types $(first(labels)) and $label have different model level flags or " *
+            "numbers of after-spike currents: they cannot be merged into one class"))
+    end
+    ports = n_ports(first_spec)
+    synapse = DoubleAlphaCurrentSynapse(; VFT = Vector{_GLIF_FLOAT}, τ_fast = first_spec.tau_fast,
+                                        τ_slow = first_spec.tau_slow, amp_slow = first_spec.amp_slow,
+                                        polarity = polarity)
+    param = GLIFParameter([spec.param for spec in specs], index)
+    kinetics = (tau_fast = first_spec.tau_fast, tau_slow = first_spec.tau_slow, amp_slow = first_spec.amp_slow)
+    return GlifClass(param, synapse, ports, length(specs), kinetics, [spec.v_init for spec in specs])
 end

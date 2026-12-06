@@ -4,14 +4,19 @@
 
 Improvements.
 
-- `import_bmtk_config(config_path; dt, variables)` imports a BMTK/PointNet run config
-  (manifest, networks, inputs and run in one file, no circuit_config.json, `$VARS` given by
-  the caller) of NEST `glif_psc_double_alpha` networks: `GLIF` populations (receptor arrays
-  as `AlphaCurrentSynapse` ports), BMTK weights (`nsyns * syn_weight`), NEST delay rounding
-  with the delay histogram in `net.report`, and SONATA spike inputs.
+- `import_bmtk_config(config_path; dt, variables, merge_classes, class_column)` imports a BMTK/PointNet
+  run config (manifest, networks, inputs and run in one file, no circuit_config.json, `$VARS` given by
+  the caller) of NEST `glif_psc_double_alpha` networks: one `GLIF` population per cell class (node-type
+  column `pop_name`, relabelled by `merge_classes`) with the parameter sets of its node types as an
+  `Indexed` table, one `DoubleAlphaCurrentSynapse` per class, one multi-receptor `SpikingSynapse` per
+  (presynaptic population, postsynaptic population, edge-type group) with a receptor, weight and delay
+  per synapse (never merged: LGN multi-edges stay separate), BMTK weights (`nsyns * syn_weight`), NEST
+  delay rounding with the delay histogram in `net.report`, port polarity from the edge weights, and
+  SONATA spike inputs. Classes whose types differ in port kinetics are refused. Needs the SNNModels
+  branch `feat/glif-network-support`.
 - `build_network` composes the model with positional containers (23 s to 0.1 s for 1920
   synapse objects); `SonataNetwork` carries a `report` of the import.
-- Examples `examples/glif_psc_import/` (`run_small_nll.jl` with a Slurm file,
+- Examples `examples/glif_psc_import/` (`run_small_nll.jl` and `compare_small_nll.jl` with a Slurm file,
   `memory_and_delays.jl`) and a synthetic GLIF network generator for the tests.
 - SNNModels compat is `2.4`.
 

@@ -1,101 +1,135 @@
-# Import of BMTK `nest:glif_psc_double_alpha` networks: populations, synapses, BMTK weight
-# and NEST delay conventions, run, and closed-form checks of the synaptic current and of the
-# LIF-ASC spike time. Runs on a synthetic fixture (fixtures/glif_psc_network.jl), no cluster data.
+# Import of BMTK `nest:glif_psc_double_alpha` networks: one GLIF population per class with
+# heterogeneous parameters, multi-receptor connections, BMTK weight and NEST delay conventions,
+# run, and closed-form checks of the synaptic current and of the LIF-ASC spike time. Runs on a
+# synthetic fixture (fixtures/glif_psc_network.jl), no cluster data.
 
 using SNNModels
 using SparseArrays
 using JSON
 using Random
 
+# The main fixture: 4 node types, the types 1 and 4 share a base type (same port kinetics,
+# different neuron parameters: `variants`) and one class (`classes = :by_base`), LGN pairs with
+# several edges and two edge types (`lgn_multi`), per-synapse v1 delays (`delay_dataset`).
 const GLIF_DIR = mktempdir()
-const GLIF_FX = write_glif_psc_network(GLIF_DIR)
+const GLIF_FX = write_glif_psc_network(GLIF_DIR; n_types = 4, classes = :by_base, variants = true,
+                                       lgn_multi = true, delay_dataset = true, n_v1 = 80, tstop = 200.0)
 const GLIF_VARS = JSON.parsefile(GLIF_FX.variables)
+const GLIF_NTYPES = 4
 
-glif_import(; dt = 0.25, kwargs...) =
-    quiet(() -> import_bmtk_config(GLIF_FX.config; dt, variables = GLIF_VARS, kwargs...))
+glif_import(fx = GLIF_FX, vars = GLIF_VARS; dt = 0.25, kwargs...) =
+    quiet(() -> import_bmtk_config(fx.config; dt, variables = vars, kwargs...))
 
-# One synapse as ((edge population, source SONATA id, target SONATA id, receptor) => (weight, delay steps)).
-function glif_synapses(net)
-    found = Dict{Tuple{String,Int,Int,Symbol},Tuple{Float64,Int}}()
+# Class (SNN key) of a V1 node id: classes are the base types of the fixture.
+glif_class_of(id) = Symbol(:class, 1 + (GLIF_FX.type_index[id + 1] - 1) % 3)
+
+# Every synapse of the network as (edge population, source SONATA id, target SONATA id, receptor,
+# weight, delay in steps), sorted. Uses the documented layout of the multi-receptor SpikingSynapse
+# (`W`, `I`, `colptr` in CSC order, `param.receptor`, `param.delaytime` in the order of `W`).
+function glif_synapse_list(net)
+    list = Tuple{String,Int,Int,Int,Float32,Int}[]
     for (key, syn) in pairs(net.model.syn)
-        edge_pop, pre_key, post_key, tail = split(String(key), "__")
-        receptor = Symbol(split(tail, "_")[2] * split(tail, "_")[1][2:end])   # "p1_fast" -> :fast1
+        edge_pop, pre_key, post_key = split(String(key), "__")[1:3]
         pre_ids = net.node_map[Symbol(pre_key)][2]
         post_ids = net.node_map[Symbol(post_key)][2]
-        delays = syn.param.delaytime
         for j in 1:length(syn.colptr)-1, s in syn.colptr[j]:syn.colptr[j+1]-1
-            d = length(delays) == 1 ? delays[1] : delays[s]
-            found[(edge_pop, pre_ids[j], post_ids[syn.I[s]], receptor)] =
-                (Float64(syn.W[s]), round(Int, d / net.dt))
+            push!(list, (edge_pop, pre_ids[j], post_ids[syn.I[s]], Int(syn.param.receptor[s]), syn.W[s],
+                         round(Int, syn.param.delaytime[s] / net.dt)))
         end
     end
-    return found
+    return sort!(list)
 end
 
-# Expected (weight, delay steps) of every edge of the fixture, from the BMTK rules.
-function glif_expected(net; dt)
-    type_index = GLIF_FX.type_index
-    amp(target_row, port) = glif_fixture_dynamics(type_index[target_row + 1])["amp_slow"][port]
-    expected = Dict{Tuple{String,Int,Int,Symbol},Tuple{Float64,Int}}()
-    for (pop, edges, nsyns_used, port_of) in
-        (("v1_to_v1", GLIF_FX.v1, false, e -> glif_fixture_v1_port(type_index[e.s + 1], type_index[e.t + 1])),
-         ("lgn_to_v1", GLIF_FX.lgn, false, e -> GLIF_FIXTURE_LGN_EDGE_TYPE[3]),
-         ("bkg_to_v1", GLIF_FX.bkg, true, e -> GLIF_FIXTURE_BKG_EDGE_TYPE[3]))
+# Expected list from the fixture edge lists and the BMTK/NEST rules (nsyns only in bkg, n_syns_
+# ignored, delay rounded to the nearest step, receptor from the edge type).
+function glif_expected_list(fx = GLIF_FX; dt = 0.25, n_types = GLIF_NTYPES)
+    expected = Tuple{String,Int,Int,Int,Float32,Int}[]
+    v1_port(id) = (a = (id - 100) ÷ n_types + 1; b = (id - 100) % n_types + 1; glif_fixture_v1_port(a, b))
+    for (pop, edges, port_of, nsyns_used) in
+        (("v1_to_v1", fx.v1, id -> v1_port(id), false), ("lgn_to_v1", fx.lgn, id -> 1, false),
+         ("bkg_to_v1", fx.bkg, id -> 1, true))
         for i in eachindex(edges.sources)
-            s, t = edges.sources[i], edges.targets[i]
-            port = port_of((s = s, t = t))
-            w = Float64(pop == "bkg_to_v1" ? Float32(edges.weights[i]) : edges.weights[i]) *
-                (nsyns_used ? edges.nsyns[i] : 1)
-            steps = floor(Int, edges.delays[i] / dt + 0.5)
-            expected[(pop, s, t, Symbol(:fast, port))] = (Float32(w), steps)
-            expected[(pop, s, t, Symbol(:slow, port))] = (Float32(w * amp(t, port)), steps)
+            w = pop == "bkg_to_v1" ? Float64(Float32(edges.weights[i])) * edges.nsyns[i] : edges.weights[i]
+            steps = floor(Int, edges.delays[i] * (1 / dt) + 0.5)     # NEST: ld_round(ms * steps_per_ms)
+            push!(expected, (pop, edges.sources[i], edges.targets[i], port_of(edges.types[i]), Float32(w), steps))
         end
     end
-    return expected
+    return sort!(expected)
 end
 
-@testset "populations" begin
+@testset "populations: classes, heterogeneity, kinetics, polarity" begin
     net = glif_import()
-    @test keys(net.model.pop) == (:bkg, :lgn, :v1_100, :v1_101, :v1_102)
+    @test keys(net.model.pop) == (:bkg, :class1, :class2, :class3, :lgn)   # 4 node types, 3 classes
     @test net.model.pop.lgn isa SNNModels.Identity
-    for (index, (type_id, _, ports)) in enumerate(GLIF_FIXTURE_TYPES)
-        pop = net.model.pop[Symbol(:v1_, type_id)]
-        dyn = glif_fixture_dynamics(index)
-        @test pop isa SNNModels.GLIF
-        @test pop.N == count(==(index), GLIF_FX.type_index)
-        p = pop.param
-        @test glif_level(p) == 3                                    # LIF-ASC
-        @test (p.C, p.gl, p.El, p.Vt, p.Vr, p.t_ref) ==
-              Float32.((dyn["C_m"], dyn["g"], dyn["E_L"], dyn["V_th"], dyn["V_reset"], dyn["t_ref"]))
-        @test p.asc_k == Float32.(dyn["asc_decay"]) && p.asc_amp == Float32.(dyn["asc_amps"])
-        @test all(==(Float32(dyn["V_m"])), pop.v)                  # V_m of the file
-        # Two alpha receptors per NEST port, in the order fast1, slow1, fast2, ...
-        @test length(pop.synapse.τ) == 2ports
-        @test pop.synapse.τ[1:2:end] == Float32.(dyn["tau_syn_fast"])
-        @test pop.synapse.τ[2:2:end] == Float32.(dyn["tau_syn_slow"])
-        @test pop.synapse.names[1:2] == (:fast1, :slow1)
+    for (b, ports) in ((1, 2), (2, 3), (3, 2))
+        key = Symbol(:class, b)
+        pop = net.model.pop[key]
+        types = [t for t in 1:GLIF_NTYPES if 1 + (t - 1) % 3 == b]
+        ids = [id for id in 0:length(GLIF_FX.type_index)-1 if 1 + (GLIF_FX.type_index[id + 1] - 1) % 3 == b]
+        @test pop isa SNNModels.GLIF && pop.N == length(ids)
+        @test net.node_map[key] == ("v1", ids)                      # SONATA row order inside the class
+        @test glif_level(pop.param) == 3
+        # Neuron parameters per neuron: the set of the node type of each neuron.
+        for (n, id) in enumerate(ids)
+            t = GLIF_FX.type_index[id + 1]
+            dyn = glif_fixture_dynamics(1 + (t - 1) % 3; variant = (t - 1) ÷ 3)
+            at(x) = x isa Number ? x : x[n]                     # a field equal in all sets stays a scalar
+            @test (at(pop.param.C), at(pop.param.gl), at(pop.param.El), at(pop.param.Vt), at(pop.param.Vr),
+                   at(pop.param.t_ref)) == Float32.((dyn["C_m"], dyn["g"], dyn["E_L"], dyn["V_th"], dyn["V_reset"], dyn["t_ref"]))
+            @test pop.v[n] == Float32(dyn["V_m"])
+        end
+        types_in_class = length(types)
+        @test (pop.param.C isa Indexed) == (types_in_class > 1)
+        # Port kinetics are the class's (shared by its types).
+        dyn = glif_fixture_dynamics(b)
+        @test pop.synapse isa SNNModels.DoubleAlphaCurrentSynapse
+        @test pop.synapse.τ[1:2:end] == Float32.(dyn["tau_syn_fast"]) && pop.synapse.τ[2:2:end] == Float32.(dyn["tau_syn_slow"])
+        @test size(receptor_matrix(pop), 1) == ports
+        # Polarity from the edge weights: port 2 carries the negative weights, the others are excitatory.
+        @test pop.synapse.polarity == [p == 2 ? Int8(-1) : Int8(1) for p in 1:ports]
     end
+    @test net.model.pop.class1.param.C isa Indexed && length(unique(collect(net.model.pop.class1.param.C))) == 2
 end
 
-@testset "synapses and BMTK conventions" begin
+@testset "synapses: one multi-receptor object per pair, BMTK weights, receptors, delays" begin
     net = glif_import()
-    found = glif_synapses(net)
-    expected = glif_expected(net; dt = 0.25)
-    # Counts: two receptors per edge, as many synapses as edges (no autapse, no multapse).
+    found, expected = glif_synapse_list(net), glif_expected_list()
+    @test length(found) == length(expected)
+    @test [f[1:4] for f in found] == [e[1:4] for e in expected]
+    @test all(isapprox(f[5], e[5]; rtol = 1e-6) for (f, e) in zip(found, expected))
+    @test [f[6] for f in found] == [e[6] for e in expected]
+    # Objects: 3 x 3 v1 pairs, 3 lgn pairs, 3 bkg pairs; all synapses are multi-receptor ones.
+    @test length(net.model.syn) == 9 + 3 + 3
+    @test all(s.param isa SNNModels.SpikingSynapseReceptorParameter for s in values(net.model.syn))
     n_edges = length(GLIF_FX.v1.sources) + length(GLIF_FX.lgn.sources) + length(GLIF_FX.bkg.sources)
-    @test length(found) == 2n_edges
-    @test sum(length(s.W) for s in values(net.model.syn)) == 2n_edges
-    @test keys(found) == keys(expected)
-    # Weights: v1 not scaled by `n_syns_`, bkg scaled by `nsyns`; slow = amp_slow * fast; delays rounded.
-    @test all(isapprox(found[k][1], expected[k][1]; rtol = 1e-6) for k in keys(expected))
-    @test all(found[k][2] == expected[k][2] for k in keys(expected))
+    @test sum(length(s.W) for s in values(net.model.syn)) == n_edges    # nothing merged, nothing dropped
+    # The weights keep their sign: negative on receptor 2 only.
+    @test all((f[5] < 0) == (f[4] == 2 && f[1] == "v1_to_v1") for f in found)
     @test net.report["v1_to_v1"]["n_syns_ignored"] && net.report["bkg_to_v1"]["nsyns_column"]
     @test !net.report["v1_to_v1"]["nsyns_column"]
-    # Inhibitory sources keep negative weights.
-    @test any(v[1] < 0 for v in values(found))
-    # A block with one delay (the LGN edge type) stores it once, which selects the constant-delay path.
-    lgn = [s for (k, s) in pairs(net.model.syn) if startswith(String(k), "lgn_to_v1")]
-    @test all(length(s.param.delaytime) == 1 for s in lgn)
+    @test net.report["v1_to_v1"]["edge_type_groups"] == 1
+    # Two receptor permutations: the source type that reaches receptor 2 differs between target classes.
+    sources_on_2 = Dict(b => Set(1 + (GLIF_FX.type_index[s + 1] - 1) % 3 for (pop, s, t, r, w, d) in found
+                                 if pop == "v1_to_v1" && r == 2 && glif_class_of(t) == Symbol(:class, b)) for b in 1:3)
+    @test sources_on_2[1] != sources_on_2[2]
+end
+
+@testset "LGN pairs with several edges keep every edge" begin
+    net = glif_import()
+    from_file = Dict{Tuple{Int,Int},Int}()
+    for (s, t) in zip(GLIF_FX.lgn.sources, GLIF_FX.lgn.targets)
+        from_file[(s, t)] = get(from_file, (s, t), 0) + 1
+    end
+    @test any(>=(2), values(from_file)) && maximum(values(from_file)) <= 4
+    imported = Dict{Tuple{Int,Int},Vector{Tuple{Float32,Int}}}()
+    for (pop, s, t, r, w, d) in glif_synapse_list(net)
+        pop == "lgn_to_v1" && push!(get!(Vector{Tuple{Float32,Int}}, imported, (s, t)), (w, d))
+    end
+    @test Dict(k => length(v) for (k, v) in imported) == from_file
+    # Separate edges of one pair keep their own weights and their own (rounded) delays: 1.7 ms -> 7 steps, 1.62 ms -> 6.
+    multi = [v for v in values(imported) if length(v) >= 2]
+    @test any(v -> length(unique(first.(v))) == length(v), multi)
+    @test any(v -> length(unique(last.(v))) == 2, multi)
 end
 
 @testset "delays: NEST rounding and histograms" begin
@@ -113,18 +147,23 @@ end
         end
         @test hist == expected
         @test net.report["v1_to_v1"]["max_delay_steps"] == maximum(keys(expected))
+        # Every stored delay is a whole number of steps of dt.
+        @test all(s -> all(d -> isapprox(d / dt, round(d / dt); atol = 1e-6), s.param.delaytime), values(net.model.syn))
+        @test [f[6] for f in glif_synapse_list(net)] == [e[6] for e in glif_expected_list(; dt)]
     end
+    # At dt = 0.1 the rounding grid differs from NEST's 0.25: e.g. 1.42 ms is 14 steps = 1.4 ms (NEST: 1.5).
+    @test SNNSonata.nest_delay_steps(1.42, 0.1) * 0.1 ≈ 1.4 && SNNSonata.nest_delay_steps(1.42, 0.25) * 0.25 ≈ 1.5
 end
 
-@testset "delays: one connection, several delays, exact arrival step" begin
+@testset "delays: one object, several delays and receptors, exact arrival step" begin
     dt = 0.25f0
     src = Identity(N = 1, name = "src")
-    post = GLIF(N = 2, param = GLIFParameter(3), synapse = AlphaCurrentSynapse(τ = [2.0, 6.0],
-                names = (:fast1, :slow1)), name = "post")
+    post = GLIF(N = 2, param = GLIFParameter(3), synapse = DoubleAlphaCurrentSynapse(τ_fast = [2.0, 3.0],
+                τ_slow = [6.0, 7.0], amp_slow = [0.3, 0.3]), name = "post")
     stim = SpikeTimeStimulusIdentity(src, :g; param = SpikeTimeParameter(Float32[2.0], [1]), name = "stim")
-    # One presynaptic neuron, two targets with delays of 3 and 9 steps in ONE synapse.
-    W = sparse(reshape(Float32[10, 10], 2, 1))
-    syn = SNNSonata._spiking_synapse(src, post, :fast1, W, [3dt, 9dt], "mixed")
+    # One presynaptic neuron, two targets with delays of 3 and 9 steps and receptors 1 and 2 in ONE synapse.
+    syn = SpikingSynapse(src, post; i = [1, 2], j = [1, 1], w = [10.0, 10.0], receptor = [1, 2],
+                         delaytime = [3dt, 9dt], name = "mixed")
     model = compose(; src, post, syn, stim, silent = true)
     first_current = [0, 0]
     for step in 1:40
@@ -137,28 +176,33 @@ end
     @test first_current == [ts + 3 + 1, ts + 9 + 1]
 end
 
-@testset "imported delays: two edge types, two arrival steps" begin
-    # One spike of lgn node 0 (delay 1.7 ms) and one of bkg node 0 (delay 1.0 ms), at 5 ms.
+@testset "imported delays: LGN and background edge types, arrival steps" begin
+    # One spike of lgn node 0 (delays 1.7 and 1.62 ms) and one of bkg node 0 (delay 1.0 ms), at 5 ms.
     dt = 0.25
     spikes = Dict("lgn" => PopulationSpikes([0], [5.0]), "bkg" => PopulationSpikes([0], [5.0]))
     net = glif_import(; dt, spikes)
-    lgn_targets = Set(GLIF_FX.lgn.targets[GLIF_FX.lgn.sources .== 0])
+    lgn = [(t, e) for (t, e, s) in zip(GLIF_FX.lgn.targets, eachindex(GLIF_FX.lgn.targets), GLIF_FX.lgn.sources) if s == 0]
     bkg_targets = Set(GLIF_FX.bkg.targets[GLIF_FX.bkg.sources .== 0])
-    only_lgn = first(sort!(collect(setdiff(lgn_targets, bkg_targets))))
-    only_bkg = first(sort!(collect(setdiff(bkg_targets, lgn_targets))))
+    only_lgn_edges = [(t, e) for (t, e) in lgn if !(t in bkg_targets)]
+    # A target reached by exactly one lgn edge and no bkg edge.
+    counts = Dict{Int,Int}(); for (t, _) in only_lgn_edges; counts[t] = get(counts, t, 0) + 1; end
+    target = first(sort!([t for (t, c) in counts if c == 1]))
+    edge = only(e for (t, e) in only_lgn_edges if t == target)
+    lgn_steps = floor(Int, GLIF_FX.lgn.delays[edge] * (1 / dt) + 0.5)
+    only_bkg = first(sort!(collect(setdiff(bkg_targets, Set(first.(lgn))))))
     arrival = Dict{Int,Int}()
-    pops = Dict(id => (key, local_index) for (key, (_, ids)) in net.node_map if key != :lgn && key != :bkg
-                for (local_index, id) in enumerate(ids))
+    where_is = Dict(id => (key, i) for (key, (_, ids)) in net.node_map if key != :lgn && key != :bkg
+                    for (i, id) in enumerate(ids))
     for step in 1:60
         sim!(net.model, Float32(dt); dt = Float32(dt))
-        for id in (only_lgn, only_bkg)
+        for id in (target, only_bkg)
             haskey(arrival, id) && continue
-            key, i = pops[id]
+            key, i = where_is[id]
             net.model.pop[key].syn_curr[i] != 0 && (arrival[id] = step)
         end
     end
     ts = 20                                                          # 5.0 ms / 0.25 ms
-    @test arrival[only_lgn] == ts + 7 + 1                            # 1.7 ms -> 7 steps
+    @test arrival[target] == ts + lgn_steps + 1
     @test arrival[only_bkg] == ts + 4 + 1                            # 1.0 ms -> 4 steps
 end
 
@@ -166,18 +210,149 @@ end
     net = glif_import(; dt = 0.25)
     monitor!(net.model.pop, [:fire])
     sim!(net.model, 200.0; dt = Float32(net.dt))
-    for key in (:v1_100, :v1_101, :v1_102)
+    keys_ = (:class1, :class2, :class3)
+    for key in keys_
         pop = net.model.pop[key]
         @test all(isfinite, pop.v) && all(isfinite, pop.asc) && all(isfinite, pop.syn_curr)
     end
-    total = sum(length(t) for key in (:v1_100, :v1_101, :v1_102) for t in SNNModels.spiketimes(net.model.pop[key]))
-    @test total >= 0
-    # Spikes can be written with the SONATA ids and read back.
+    total = sum(length(t) for key in keys_ for t in SNNModels.spiketimes(net.model.pop[key]))
+    @test total > 0
     path = joinpath(mktempdir(), "spikes.h5")
     write_spikes(path, net)
     back = read_spikes(path)["v1"]
     @test length(back.timestamps) == total
-    @test all(id -> 0 <= id < 60, back.node_ids)
+    @test all(id -> 0 <= id < 80, back.node_ids)
+end
+
+# ---------------------------------------------------------------------------------------
+# Grouping, merging, reference
+# ---------------------------------------------------------------------------------------
+
+@testset "edge types that differ beyond weight, delay and receptor are not merged" begin
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 4, classes = :by_base, variants = true, lgn_multi = true)
+    vars = JSON.parsefile(fx.variables)
+    same = glif_import(fx, vars)
+    @test same.report["lgn_to_v1"]["edge_type_groups"] == 1
+    # The second LGN edge type gets a synaptic property the first has not: two groups, two objects per pair.
+    write_json(joinpath(dir, "components", "synaptic_models", "lgn_rec2.json"),
+               Dict("receptor_type" => 1, "tau_psc" => 3.0))
+    split_net = glif_import(fx, vars)
+    @test split_net.report["lgn_to_v1"]["edge_type_groups"] == 2
+    lgn_objects = [String(k) for k in keys(split_net.model.syn) if startswith(String(k), "lgn_to_v1")]
+    @test length(lgn_objects) == 2 * 3 && count(endswith("__g1"), lgn_objects) == 3 && count(endswith("__g2"), lgn_objects) == 3
+    n_second = count(==(101), fx.lgn.types)
+    @test n_second > 0
+    @test sum(length(split_net.model.syn[Symbol(k)].W) for k in lgn_objects if endswith(k, "__g2")) == n_second
+    @test sum(length(split_net.model.syn[Symbol(k)].W) for k in lgn_objects) == length(fx.lgn.sources)
+    # A different synapse model (plasticity) is refused, not merged.
+    write_lines(joinpath(dir, "network", "lgn_v1_edge_types.csv"),
+                ["edge_type_id target_query source_query delay dynamics_params model_template",
+                 "100 * * 1.7 rec1.json static_synapse", "101 * * 1.62 lgn_rec2.json stdp_synapse"])
+    @test throws_with(() -> glif_import(fx, vars), "stdp_synapse")
+end
+
+@testset "class merging: map, refusal of incompatible types" begin
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 4, classes = :per_type, variants = true, n_v1 = 40)
+    vars = JSON.parsefile(fx.variables)
+    # Without merge map every node type is its own class; with the map types 100 and 103 (same
+    # kinetics) are one class.
+    separate = glif_import(fx, vars)
+    @test keys(separate.model.pop) == (:bkg, :class100, :class101, :class102, :class103, :lgn)
+    merged = glif_import(fx, vars; merge_classes = Dict("class100" => "A", "class103" => "A"))
+    @test keys(merged.model.pop) == (:A, :bkg, :class101, :class102, :lgn)
+    @test merged.model.pop.A.N == separate.model.pop.class100.N + separate.model.pop.class103.N
+    @test sum(length(s.W) for s in values(merged.model.syn)) == sum(length(s.W) for s in values(separate.model.syn))
+    # Types 100 and 101 have different port kinetics (and numbers of ports): refused.
+    @test throws_with(() -> glif_import(fx, vars; merge_classes = Dict("class100" => "A", "class101" => "A")),
+                      "cannot be merged")
+    # Different kinetics with the same number of ports is refused too.
+    dyn_file = joinpath(dir, "components", "cell_models", "type103_glif_lif_asc_config.json")
+    changed = JSON.parsefile(dyn_file); changed["tau_syn_slow"][1] += 1.0
+    write_json(dyn_file, changed)
+    @test throws_with(() -> glif_import(fx, vars; merge_classes = Dict("class100" => "A", "class103" => "A")),
+                      "different tau_slow")
+    # The class column is a keyword: a missing column makes every type its own class.
+    nocolumn = glif_import(fx, vars; class_column = "no_such_column")
+    @test length(keys(nocolumn.model.pop)) == 6
+end
+
+# The merged network equals one assembled by hand from the fixture edge lists with the SNNModels
+# API alone (GLIF with `GLIFParameter(sets, index)`, a DoubleAlphaCurrentSynapse, one SpikingSynapse
+# per pair): the same state and spikes, bit for bit, after 200 ms.
+function glif_reference_network(fx, vars; dt = 0.25, n_types = GLIF_NTYPES)
+    spikes = Dict("lgn" => read_spikes(fx.lgn_spikes)["lgn"], "bkg" => read_spikes(fx.bkg_spikes)["bkg"])
+    pops = Dict{Symbol,Any}()
+    local_of = Dict{Int,Tuple{Symbol,Int}}()
+    for b in 1:3
+        key = Symbol(:class, b)
+        ids = [id for id in 0:length(fx.type_index)-1 if 1 + (fx.type_index[id + 1] - 1) % 3 == b]
+        types = [t for t in 1:n_types if 1 + (t - 1) % 3 == b]
+        dyns = [glif_fixture_dynamics(b; variant = (t - 1) ÷ 3) for t in types]
+        sets = [glif_parameter_from_nest(d; FT = Float32) for d in dyns]
+        index = [findfirst(==(fx.type_index[id + 1]), types) for id in ids]
+        dyn = glif_fixture_dynamics(b)
+        polarity = [p == 2 ? :inh : :exc for p in 1:length(dyn["amp_slow"])]
+        synapse = DoubleAlphaCurrentSynapse(; τ_fast = dyn["tau_syn_fast"], τ_slow = dyn["tau_syn_slow"],
+                                            amp_slow = dyn["amp_slow"], polarity, VFT = Vector{Float32})
+        pop = GLIF(N = length(ids), param = GLIFParameter(sets, index), synapse = synapse,
+                   VFT = Vector{Float32}, name = String(key))
+        for (n, set) in enumerate(index)
+            pop.v[n] = Float32(dyns[set]["V_m"])
+        end
+        pops[key] = pop
+        for (n, id) in enumerate(ids)
+            local_of[id] = (key, n)
+        end
+    end
+    pops[:lgn] = Identity(N = 20, name = "lgn")
+    pops[:bkg] = Identity(N = 5, name = "bkg")
+    syns = Dict{Symbol,Any}()
+    v1_port(id) = (a = (id - 100) ÷ n_types + 1; b = (id - 100) % n_types + 1; glif_fixture_v1_port(a, b))
+    for (pop, edges, pre_pop, port_of, factor) in
+        (("v1_to_v1", fx.v1, :v1, v1_port, nothing), ("lgn_to_v1", fx.lgn, :lgn, id -> 1, nothing),
+         ("bkg_to_v1", fx.bkg, :bkg, id -> 1, :nsyns))
+        pre_key(id) = pre_pop == :v1 ? local_of[id][1] : pre_pop
+        pre_local(id) = pre_pop == :v1 ? local_of[id][2] : id + 1
+        for pk in (pre_pop == :v1 ? (:class1, :class2, :class3) : (pre_pop,)), tk in (:class1, :class2, :class3)
+            sel = [e for e in eachindex(edges.sources) if pre_key(edges.sources[e]) == pk && local_of[edges.targets[e]][1] == tk]
+            isempty(sel) && continue
+            w = [factor === :nsyns ? Float64(Float32(edges.weights[e])) * edges.nsyns[e] : edges.weights[e] for e in sel]
+            name = Symbol(pop, "__", pk, "__", tk)
+            syns[name] = SpikingSynapse(pops[pk], pops[tk]; i = [local_of[edges.targets[e]][2] for e in sel],
+                                        j = [pre_local(edges.sources[e]) for e in sel], w = Float32.(w),
+                                        receptor = [port_of(edges.types[e]) for e in sel],
+                                        delaytime = [floor(Int, edges.delays[e] * (1 / dt) + 0.5) * dt for e in sel],
+                                        name = String(name))
+        end
+    end
+    stims = Dict{Symbol,Any}()
+    for (name, data) in spikes
+        order = sortperm(data.timestamps; alg = Base.Sort.DEFAULT_STABLE)
+        stims[Symbol(name, "_input")] = SpikeTimeStimulusIdentity(pops[Symbol(name)], :g;
+            param = SpikeTimeParameter(; spiketimes = Float32.(data.timestamps[order]),
+                                       neurons = Int.(data.node_ids[order]) .+ 1), name = name * "_input")
+    end
+    return compose(pops, syns, stims; name = "reference", silent = true)
+end
+
+@testset "merged import equals a network assembled by hand from the edge lists" begin
+    net = glif_import()
+    ref = glif_reference_network(GLIF_FX, GLIF_VARS)
+    @test keys(ref.syn) == keys(net.model.syn) || sort(collect(keys(ref.syn))) == sort(collect(keys(net.model.syn)))
+    for model in (net.model, ref)
+        monitor!(model.pop, [:fire])
+        sim!(model, 200.0; dt = 0.25f0)
+    end
+    total = 0
+    for key in (:class1, :class2, :class3)
+        a, b = net.model.pop[key], ref.pop[key]
+        @test a.v == b.v && a.asc == b.asc && a.syn_curr == b.syn_curr && a.θ == b.θ
+        @test SNNModels.spiketimes(a) == SNNModels.spiketimes(b)
+        total += sum(length, SNNModels.spiketimes(a))
+    end
+    @test total > 0
 end
 
 # ---------------------------------------------------------------------------------------
@@ -189,15 +364,14 @@ end
 # recorded synaptic current (pA, depolarising positive), the membrane potential and the type.
 function glif_single_response(index; dt, t_in, d_steps, w = 100.0, nsteps)
     dyn = glif_fixture_dynamics(index)
-    glif = SNNSonata._glif_double_alpha_type(dyn, "test")
+    spec = SNNSonata._glif_type_spec(dyn, "test")
+    glif = SNNSonata._glif_class([spec], ["1"], [1], nothing, "test")
     post = GLIF(N = 1, param = glif.param, synapse = glif.synapse, VFT = Vector{Float32}, name = "post")
     post.v .= Float32(dyn["V_m"])
     src = Identity(N = 1, name = "src")
     stim = SpikeTimeStimulusIdentity(src, :g; param = SpikeTimeParameter(Float32[t_in], [1]), name = "stim")
-    fast = SNNSonata._spiking_synapse(src, post, :fast1, sparse(reshape(Float32[w], 1, 1)), [d_steps * dt], "fast")
-    slow = SNNSonata._spiking_synapse(src, post, :slow1,
-                                      sparse(reshape(Float32[w * glif.amp_slow[1]], 1, 1)), [d_steps * dt], "slow")
-    model = compose(; src, post, fast, slow, stim, silent = true)
+    syn = SpikingSynapse(src, post; i = [1], j = [1], w = [w], receptor = 1, delaytime = [d_steps * dt], name = "syn")
+    model = compose(; src, post, syn, stim, silent = true)
     current, voltage = zeros(nsteps), zeros(nsteps)
     for step in 1:nsteps
         sim!(model, Float32(dt); dt = Float32(dt))
@@ -276,7 +450,7 @@ end
     dt = 0.05
     for index in 1:3
         dyn = glif_fixture_dynamics(index)
-        glif = SNNSonata._glif_double_alpha_type(dyn, "test")
+        glif = SNNSonata._glif_class([SNNSonata._glif_type_spec(dyn, "test")], ["1"], [1], nothing, "test")
         pop = GLIF(N = 1, param = glif.param, synapse = glif.synapse, VFT = Vector{Float32}, name = "pop")
         current = 1.5 * dyn["g"] * (dyn["V_th"] - dyn["E_L"])        # 1.5 x rheobase
         pop.I .= Float32(current)
@@ -294,37 +468,39 @@ end
 end
 
 # ---------------------------------------------------------------------------------------
-# Errors, merging, config forms
+# Errors, config forms
 # ---------------------------------------------------------------------------------------
 
 @testset "receptor array errors" begin
     where = "test"
     dyn = glif_fixture_dynamics(1)
-    @test throws_with(() -> SNNSonata._glif_double_alpha_type(merge(dyn, Dict("amp_slow" => [0.3])), where), "same")
-    @test throws_with(() -> SNNSonata._glif_double_alpha_type(merge(dyn, Dict("amp_slow" => [0.3, 0.0])), where), "slow synaptic amplitudes")
-    @test throws_with(() -> SNNSonata._glif_double_alpha_type(merge(dyn, Dict("tau_syn_fast" => [2.0, -1.0])), where), "strictly positive")
+    @test throws_with(() -> SNNSonata._glif_type_spec(merge(dyn, Dict("amp_slow" => [0.3])), where), "same")
+    @test throws_with(() -> SNNSonata._glif_type_spec(merge(dyn, Dict("amp_slow" => [0.3, 0.0])), where), "slow synaptic amplitudes")
+    @test throws_with(() -> SNNSonata._glif_type_spec(merge(dyn, Dict("tau_syn_fast" => [2.0, -1.0])), where), "strictly positive")
     # NEST defaults for absent arrays: one port, tau 2 and 6 ms, amp_slow 0.3.
-    bare = SNNSonata._glif_double_alpha_type(Dict{String,Any}(), where)
-    @test SNNSonata.n_ports(bare) == 1 && bare.synapse.τ == Float32[2, 6] && bare.amp_slow == [0.3]
+    bare = SNNSonata._glif_type_spec(Dict{String,Any}(), where)
+    @test SNNSonata.n_ports(bare) == 1 && bare.tau_fast == [2.0] && bare.tau_slow == [6.0] && bare.amp_slow == [0.3]
     # Without the ASC flag NEST (and the importer) has no after-spike currents.
-    flagless = SNNSonata._glif_double_alpha_type(Dict{String,Any}("asc_amps" => [-1.0, -2.0]), where)
+    flagless = SNNSonata._glif_type_spec(Dict{String,Any}("asc_amps" => [-1.0, -2.0]), where)
     @test !flagless.param.after_spike_currents
+    # Types with different level flags do not merge.
+    with_asc = SNNSonata._glif_type_spec(dyn, where)
+    @test throws_with(() -> SNNSonata._glif_class([with_asc, flagless], ["a", "b"], [1, 2], nothing, where), "cannot be merged")
 end
 
-@testset "port out of range, multapse, delay below one step" begin
+@testset "port out of range, multapse kept, delay below one step" begin
     # A copy of the fixture whose first v1 edge type points to receptor 3 of a 2-port target.
     dir = mktempdir()
     fx = write_glif_psc_network(dir)
     write_json(joinpath(dir, "components", "synaptic_models", "rec1.json"), Dict("receptor_type" => 3))
     @test throws_with(() -> import_bmtk_config(fx.config; variables = JSON.parsefile(fx.variables)), "ports")
 
-    # A repeated edge with the same delay is merged (weights summed), file count minus one.
+    # A repeated edge stays a separate synapse (nothing is merged): the file count.
     dir = mktempdir()
     fx = write_glif_psc_network(dir; multapse = true)
     net = quiet(() -> import_bmtk_config(fx.config; dt = 0.25, variables = JSON.parsefile(fx.variables)))
-    @test net.report["v1_to_v1"]["multapses_merged"] == 1
     @test sum(length(s.W) for s in values(net.model.syn)) ==
-          2 * (length(fx.v1.sources) - 1 + length(fx.lgn.sources) + length(fx.bkg.sources))
+          length(fx.v1.sources) + length(fx.lgn.sources) + length(fx.bkg.sources)
 
     # A delay that rounds to zero steps is refused (NEST BadDelay).
     @test throws_with(() -> quiet(() -> import_bmtk_config(GLIF_FX.config; dt = 3.0, variables = GLIF_VARS)),

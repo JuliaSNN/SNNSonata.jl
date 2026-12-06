@@ -52,7 +52,7 @@ println(net)
 
 - Tier 2 SONATA features: current-clamp and Poisson inputs, membrane and other reports,
   per-node initial state, multapses (several edges between one pair in one connection) for
-  `IF` populations (the GLIF import merges them).
+  `IF` populations (the GLIF import keeps them as separate synapses of a multi-receptor object).
 - Initial membrane potentials (and other per-neuron state) are not exported: a
   spike-identical re-simulation needs the same initial `v`.
 - Biophysical (multi-compartment) nodes; the dendritic models of SNNModels (Tripod,
@@ -68,8 +68,9 @@ println(net)
   same spikes, which are written to a SONATA spike file.
 - [`examples/glif_psc_import/run_small_nll.jl`](examples/glif_psc_import/run_small_nll.jl) and
   [`run_small_nll.sbatch`](examples/glif_psc_import/run_small_nll.sbatch): import a BMTK
-  network of NEST `glif_psc_double_alpha` neurons with `import_bmtk_config`, time it and
-  compare its rates with NEST (cluster); `--smoke` runs it on a synthetic network.
+  network of NEST `glif_psc_double_alpha` neurons with `import_bmtk_config` (one GLIF population per
+  cell class), time it and write per-neuron rates; `compare_small_nll.jl` compares them with NEST
+  (cluster); `--smoke` runs the first on a synthetic network.
   [`memory_and_delays.jl`](examples/glif_psc_import/memory_and_delays.jl) measures the import
   memory and the cost of mixed delays.
 - [`bench/read_bench.jl`](bench/read_bench.jl): time of `read_circuit` and `build_network` on
