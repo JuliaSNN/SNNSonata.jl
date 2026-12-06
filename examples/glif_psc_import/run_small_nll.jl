@@ -2,14 +2,21 @@
 # GLIF population per cell class, run it in SNNModels and time every stage.
 #
 # Run (one process; Julia threads are fixed at start: `-t N`, see run_small_nll.sbatch):
-#     julia --project=examples -t 8 examples/glif_psc_import/run_small_nll.jl <run_config.json> \
+#     julia --project=examples -t 8 examples/glif_psc_import/run_small_nll.jl [<run_config.json>] \
+#         [--descriptor small_nll.snn.yaml] \
 #         [--vars vars.json] [--var NAME=VALUE ...] [--spikes POP=FILE ...] [--merge LABEL,LABEL=CLASS ...] \
 #         [--weight-function NAME=syn_weight ...] \
 #         [--threads 8] [--neurons-per-thread auto|N] [--dt 0.25] [--duration 3000] [--trial 0] [--transient 500] [--radius 100] \
 #         [--compile-ms 20] [--population v1] [--out dir] [--output run.json]
 #     julia --project=examples examples/glif_psc_import/run_small_nll.jl --smoke [--out dir]
 #
-# Inputs:  `<run_config.json>`: BMTK run config (manifest, components, networks, inputs, run; no
+# Inputs:  `--descriptor FILE`: the import descriptor (`small_nll.snn.yaml` next to this script; schema in the documentation page
+#          "GLIF import"). It holds the class merge, the weight, delay and receptor rules, the edge-type columns that
+#          split synapse objects, the spike-file formats, `dt` and `neurons_per_thread`, and its `sonata_config` names the
+#          run config when none is given. Without `--descriptor` a `<run_config>.snn.yaml` next to the config is used if
+#          it exists, else the conservative default. The command-line flags only override: `--dt`, `--neurons-per-thread`,
+#          `--merge`, `--weight-function`, `--threads` (checked), `--trial`.
+#          `<run_config.json>`: BMTK run config (manifest, components, networks, inputs, run; no
 #          circuit_config.json). `$VARS` that the manifest leaves undefined are given by `--vars` (a
 #          JSON object) and `--var NAME=VALUE` (names with or without `$`). `--spikes POP=FILE`
 #          replaces the spike input of the virtual population POP (SONATA spike file; use it when
@@ -58,7 +65,7 @@ end
 # ---------------------------------------------------------------------------------------
 
 function parse_arguments(args)
-    options = Dict{String,Any}("dt" => 0.25, "duration" => nothing, "trial" => 0, "transient" => 500.0,
+    options = Dict{String,Any}("dt" => nothing, "descriptor" => nothing, "duration" => nothing, "trial" => 0, "transient" => 500.0,
                                "radius" => 100.0, "out" => pwd(), "population" => "v1", "compile-ms" => 20.0,
                                "vars" => Dict{String,Any}(), "spikes" => Dict{String,String}(),
                                "merge" => Dict{String,String}(), "weight-functions" => Dict{String,Symbol}(), "smoke" => false, "threads" => nothing,
@@ -106,8 +113,16 @@ function parse_arguments(args)
         end
         i += 1
     end
-    options["smoke"] || options["config"] !== nothing || error("usage: run_small_nll.jl <run_config.json> [options]")
+    options["smoke"] || options["config"] !== nothing || options["descriptor"] !== nothing ||
+        error("usage: run_small_nll.jl [<run_config.json>] [--descriptor FILE] [options]")
     return options
+end
+
+# Layout of the spike file of virtual population `pop` from the descriptor (`:auto` without one).
+function input_layout(descriptor, pop)
+    descriptor === nothing && return :auto
+    format = get(descriptor.inputs, pop, nothing)
+    return format === nothing ? :auto : format == "sonata_spikes" ? :sonata : :bmtk_legacy
 end
 
 with_trial(text, trial) = replace(String(text), "{trial}" => string(trial))
@@ -161,7 +176,18 @@ end
 
 function main(args)
     options = parse_arguments(args)
-    dt = options["dt"]
+    # The descriptor: `--descriptor`, else the file next to the config.
+    descriptor_path = options["descriptor"]
+    if descriptor_path === nothing && options["config"] !== nothing
+        descriptor_path = find_descriptor(options["config"])
+    end
+    descriptor = descriptor_path === nothing ? nothing : read_descriptor(descriptor_path)
+    if options["config"] === nothing && !options["smoke"]
+        descriptor.sonata_config === nothing && error("no run config: give it or set sonata_config in the descriptor")
+        options["config"] = descriptor.sonata_config
+    end
+    options["smoke"] && (descriptor = nothing)
+    dt = something(options["dt"], descriptor === nothing ? nothing : descriptor.dt, 0.25)
     out = mkpath(options["out"])
     trial = options["trial"]
     nthreads = Threads.nthreads()
@@ -178,7 +204,8 @@ function main(args)
         options["transient"] = 100.0
     end
 
-    result = Dict{String,Any}("dt" => dt, "threads" => nthreads, "trial" => trial, "config" => config)
+    result = Dict{String,Any}("dt" => dt, "threads" => nthreads, "trial" => trial, "config" => config,
+                              "descriptor" => descriptor_path)
     result["read_seconds"] = @elapsed circuit = read_circuit(config; variables)
     duration = options["duration"] === nothing ? something(SNNSonata._run_value(circuit, "tstop"), 3000.0) :
                options["duration"]
@@ -186,12 +213,15 @@ function main(args)
     result["transient_ms"] = options["transient"]
 
     spikes = isempty(options["spikes"]) ? nothing :
-             Dict{String,PopulationSpikes}(pop => read_spikes(with_trial(file, trial); population = pop)[pop]
+             Dict{String,PopulationSpikes}(pop => read_spikes(with_trial(file, trial); population = pop,
+                                                              layout = input_layout(descriptor, pop))[pop]
                                            for (pop, file) in options["spikes"])
-    result["build_seconds"] = @elapsed net = build_network(circuit; dt, spikes, merge_classes = options["merge"],
+    result["build_seconds"] = @elapsed net = build_network(circuit; dt, spikes, descriptor, merge_classes = options["merge"],
                                                  weight_functions = options["weight-functions"])
     result["rss_after_build_mib"] = proc_mib("VmRSS")
     npt = options["neurons-per-thread"]
+    npt === nothing && descriptor !== nothing && descriptor.neurons_per_thread !== nothing &&
+        (npt = descriptor.neurons_per_thread === :auto ? "auto" : descriptor.neurons_per_thread)
     npt === nothing && (npt = Threads.nthreads() > 1 ? "auto" : 0)          # default: auto when threaded
     if npt == "auto"
         result["neurons_per_thread_tuning_seconds"] = @elapsed rows = SNNModels.set_optimal_neurons_per_thread!(net.model)

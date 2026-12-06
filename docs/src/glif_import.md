@@ -59,7 +59,7 @@ L4 excitatory labels merged give 19 populations.
 - Weight: `nsyns * syn_weight` (signed), with `nsyns` from the `nsyns` dataset or an
   edge-type column named exactly `nsyns` (the dataset wins), otherwise 1. A column
   `n_syns_` is ignored (and noted in the report), as in BMTK.
-- Precedence and weight functions: the per-edge `syn_weight` dataset wins over a `syn_weight` column of the
+- Precedence and weight functions (without a descriptor; with one, see "Import descriptor"): the per-edge `syn_weight` dataset wins over a `syn_weight` column of the
   edge-types table (which is used only for edges without the dataset). The `weight_function` of an edge type
   must be a built-in (`default_weight_fnc`, `set_syn_weight`, `wmax`: `syn_weight * nsyns`) or mapped with
   `weight_functions = Dict("weight_function_bkg" => :syn_weight)` (the per-edge `syn_weight` alone; `:syn_weight_nsyns`
@@ -78,13 +78,61 @@ L4 excitatory labels merged give 19 populations.
 - Nothing is merged or dropped: several SONATA edges between one source and one target
   (the LGN pairs have two to four) stay separate synapses, repeated pairs too, and
   self-connections are kept (the report counts them).
-- Edge-type groups: the group of an edge is the signature of its edge type, namely the synapse model, the
-  entries of its dynamics file other than `receptor_type`, `delay`, `weight`, `syn_weight` and `nsyns` (per-edge
-  quantities, and the file name, do not split groups), and the plasticity-like columns of the edge-types table
-  (`tau_fac`, `U`, `Wmax`, ...). Other columns are metadata and are listed in the report
-  (`ignored_edge_type_columns`). Edge types of one population pair with different signatures go to different
-  objects (`...__g1`, `...__g2`); they are never merged. Only static synapse models are accepted (a plastic
-  model is an error). With a weight function mapped to `:syn_weight`, an `nsyns` other than 1 is an error.
+- Edge-type groups: the group of an edge is the signature of its edge type, made of the columns listed in
+  `group_by` of the descriptor (below) and nothing else. `model_template` is the synapse model;
+  `dynamics_params` is the content of the dynamics file without the per-synapse keys (`receptor_type`, `delay`,
+  `weight`, `syn_weight`, `nsyns`; the file name never counts); any other name is a column of the edge-types table.
+  Every column that is not listed (the Allen builder's `PSP_correction`, `PSP_lognorm_scale`, `PSP_lognorm_shape`,
+  descriptive labels) is ignored, with one warning per edge population that lists them (and
+  `ignored_edge_type_columns` in the report). Edge types of one population pair with different signatures go to
+  different objects (`...__g1`, `...__g2`); they are never merged. Only static synapse models are accepted (a plastic
+  model is an error). Where `multiply_by_nsyns` is false, an `nsyns` other than 1 is an error.
+
+## Import descriptor
+
+The descriptor `<circuit>.snn.yaml` is the single place that says how the circuit is imported. `build_network(config_path)`
+reads the one next to the config; `descriptor = "file.snn.yaml"` (or an `SnnDescriptor` from `read_descriptor`) names
+another. The keywords `merge_classes`, `class_column`, `weight_functions` and `dt` override it. Without a descriptor
+the GLIF import uses a conservative default (`group_by: [model_template, dynamics_params]` plus plasticity-like
+columns, weights `nsyns * syn_weight`) and warns. The schema is strict: an unknown key, a wrong type or a missing
+required key is an `ArgumentError` naming the key. YAML anchors and merge keys (`<<: *anchor`) work.
+
+```yaml
+sonata_config: configs/config_bio_trained.json        # optional, relative to the descriptor
+nodes:
+  v1:
+    model: glif_psc_double_alpha                      # or spike_source
+    population_by: pop_name                           # node-type column naming the class populations
+    merge: {L4_Exc: [e4Nr5a1, e4Rorb, e4Scnn1a, e4other]}   # class: [labels]
+    parameters_from: dynamics_params
+    node_columns: [x, z]                              # must exist in the node population
+  lgn: {model: spike_source}
+edges:
+  v1_to_v1: &glif_edges
+    synapse: double_alpha_current
+    receptor: {from: dynamics_params, key: receptor_type, base: 1}
+    weight: {column: syn_weight, per_edge_overrides_type: true, multiply_by_nsyns: false}
+    delay: {column: delay, rounding: nest_nearest}
+    group_by: [model_template]                        # the whitelist of columns that split objects
+    ignore_weight_function: [weight_function_recurrent]
+  lgn_to_v1: {<<: *glif_edges, ignore_weight_function: [weight_function_lgn], keep_multi_edges: true}
+inputs:
+  lgn: {format: sonata_spikes}                        # or bmtk_legacy_spikes; keys are the spike_source populations
+simulation:
+  dt: 0.25
+  neurons_per_thread: auto                            # auto | integer
+```
+
+Required keys: top-level `edges`; `nodes.<p>.model`; `edges.<e>.synapse`, `.receptor` (`from`, `key`) and `.weight`
+(`column`, `multiply_by_nsyns`). Defaults: `population_by: pop_name`, `delay: {column: delay, rounding: nest_nearest}`,
+`group_by: [model_template]`, `keep_multi_edges: true`. Supported values: one synapse (`double_alpha_current`), receptor
+from `dynamics_params` with base 0 or 1, `per_edge_overrides_type: true` (a per-edge dataset always wins),
+`rounding: nest_nearest`, `keep_multi_edges: true` (merging edges is not implemented). The edge-type `weight_function` of
+a type must be built in, or listed in `ignore_weight_function` of its edge population; the weight rule of the
+descriptor then applies. With `multiply_by_nsyns: false` an `nsyns` other than 1 is an error. Every edge population that
+targets GLIF classes needs an entry. `neurons_per_thread` is global SNNModels state: the descriptor only records it,
+the run script (`run_small_nll.jl`) applies it. `inputs` set the layout that `read_spikes(...; layout)` asserts.
+`examples/glif_psc_import/small_nll.snn.yaml` is the descriptor of `small_nll`.
 
 ## Inputs
 

@@ -174,10 +174,12 @@ function write_glif_psc_network(dir; n_v1 = 60, n_lgn = 20, n_bkg = 5, k_v1 = 8,
 
     rich_file(a, b) = "syn_v1_$(glif_fixture_v1_edge_type(a, b, n_types)).json"
     write_lines(joinpath(net, "v1_v1_edge_types.csv"),
-                ["edge_type_id target_query source_query delay dynamics_params model_template" * (rich_synaptic ? " weight_function pop_descr" : "");
+                ["edge_type_id target_query source_query delay dynamics_params model_template" * (rich_synaptic ? " weight_function pop_descr PSP_correction PSP_lognorm_scale PSP_lognorm_shape" : "");
                  ["$(glif_fixture_v1_edge_type(a, b, n_types)) t$b t$a $(glif_fixture_v1_delay(a, b, n_types)) " *
                   "$(rich_synaptic ? rich_file(a, b) : "rec$(glif_fixture_v1_port(a, b)).json") static_synapse" *
-                  (rich_synaptic ? " weight_function_recurrent d$(a)_$(b)" : "")
+                  (rich_synaptic ? " weight_function_recurrent d$(a)_$(b) " *
+                   "$(1 + glif_fixture_v1_edge_type(a, b, n_types) / 7) $(glif_fixture_v1_edge_type(a, b, n_types) / 3) " *
+                   "$(glif_fixture_v1_edge_type(a, b, n_types) / 11)" : "")
                   for a in 1:n_types for b in 1:n_types]])
     if rich_synaptic
         for a in 1:n_types, b in 1:n_types

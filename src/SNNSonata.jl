@@ -20,6 +20,7 @@ using HDF5
 using JSON
 using SNNModels
 using SparseArrays
+using YAML
 using Base.ScopedValues: ScopedValue, @with
 using Distributions: Dirac
 
@@ -28,6 +29,7 @@ using Distributions: Dirac
 # ---------------------------------------------------------------------------------------
 
 export read_circuit, SonataCircuit, NodePopulation, EdgePopulation
+export read_descriptor, find_descriptor, SnnDescriptor
 export build_network, import_bmtk_config, SonataNetwork, PointNeuronTemplate, default_templates
 export export_network
 export read_spikes, write_spikes, PopulationSpikes
@@ -61,6 +63,7 @@ include("templates/glif_double_alpha.jl")
 include("templates/snn_serialization.jl")
 
 # Builder: SONATA circuit -> SNNModels model
+include("build/descriptor.jl")
 include("build/populations.jl")
 include("build/synapses.jl")
 include("build/glif_synapses.jl")

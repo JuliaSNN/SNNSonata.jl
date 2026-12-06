@@ -25,8 +25,8 @@ const _SPIKE_INPUT_MODULES = ("sonata", "h5", "hdf5")
 
 Spike stimuli for the virtual populations (see the file header).
 """
-function _build_inputs(circuit, built, spikes::Union{Nothing,AbstractDict})
-    from_config = _config_spike_inputs(circuit, built)
+function _build_inputs(circuit, built, spikes::Union{Nothing,AbstractDict}, descriptor = nothing)
+    from_config = _config_spike_inputs(circuit, built, descriptor)
     stimuli = Dict{Symbol,Any}()
     for popname in sort!(collect(built.virtual))
         if spikes !== nothing && haskey(spikes, popname)
@@ -49,7 +49,7 @@ end
 # ---------------------------------------------------------------------------------------
 
 # Virtual population => (input names, spikes of each input), from `simulation.inputs`.
-function _config_spike_inputs(circuit, built)
+function _config_spike_inputs(circuit, built, descriptor = nothing)
     result = Dict{String,Tuple{Vector{String},Vector{PopulationSpikes}}}()
     circuit.simulation === nothing && return result
     inputs = get(circuit.simulation, "inputs", nothing)
@@ -62,7 +62,9 @@ function _config_spike_inputs(circuit, built)
             popname in built.virtual || throw(ArgumentError(
                 "input $name targets population $popname: spike inputs must target virtual populations"))
             # Legacy files need the population name; current files are filtered by it.
-            data = read_spikes(entry["input_file"]; population = popname)[popname]
+            format = descriptor === nothing ? nothing : get(descriptor.inputs, popname, nothing)
+            layout = format === nothing ? :auto : format == "sonata_spikes" ? :sonata : :bmtk_legacy
+            data = read_spikes(entry["input_file"]; population = popname, layout)[popname]
             names, spikes = get!(() -> (String[], PopulationSpikes[]), result, popname)
             push!(names, name)
             push!(spikes, data)

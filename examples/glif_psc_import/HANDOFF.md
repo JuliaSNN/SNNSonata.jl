@@ -49,7 +49,7 @@ The edge types carry `weight_function_recurrent`, `weight_function_lgn`, `weight
 `run_pointnet.py` they return the per-edge `syn_weight` (no `nsyns` factor, sign kept; NEST weight equals the h5
 `/0/syn_weight` in 300/300 edges). The importer refuses unknown names unless they are mapped explicitly:
 `weight_functions = Dict("weight_function_bkg" => :syn_weight)` (script flag `--weight-function NAME=syn_weight`,
-repeatable; the sbatch passes the three names by default, `WEIGHT_FUNCTIONS` overrides). The per-edge `syn_weight`
+repeatable; the descriptor lists the three names under `ignore_weight_function`, `WEIGHT_FUNCTIONS` overrides). The per-edge `syn_weight`
 dataset always overrides a `syn_weight` column of the edge-types table (the bkg table has one, 9.8125, 13.25, ...);
 the column is used only for edges without the dataset.
 
@@ -82,26 +82,33 @@ From `run_small_nll.json` and `compare.json` of each job:
 ## Questions that only the cluster answers
 
 - Is `pop_name` the column that holds the 22 labels in `v1_node_types.csv` (the structure note says so), and are the
-  labels exactly `e4Nr5a1`, `e4Rorb`, `e4Scnn1a`, `e4other`? Otherwise change `MERGE` in the sbatch environment.
-- Do the synaptic dynamics files hold only `receptor_type`? Other keys split the edge type into extra objects
-  (`__g2`) and are reported, they do not change the dynamics.
+  labels exactly `e4Nr5a1`, `e4Rorb`, `e4Scnn1a`, `e4other`? Otherwise edit `nodes.v1.merge` in the descriptor.
+- Do the synaptic dynamics files hold only `receptor_type`? Other keys are ignored unless `dynamics_params` is in
+  `group_by` (the build warns when they differ).
 
-## Edge-type groups and object count
+## Import descriptor, edge-type groups and object count
 
-Edge types go to the same object when they differ only in file names and per-edge quantities: the grouping signature
-is the synapse model, the entries of the synaptic json other than `receptor_type`, `delay`, `weight`, `syn_weight`
-and `nsyns`, and plasticity-like table columns (`tau_fac`, `U`, `Wmax`, ...). Other table columns are metadata and
-are listed in the report (`ignored_edge_type_columns`). Expected after the fix: `edge_type_groups` = 1 and at most
-361 + 19 + 19 = 399 synapse objects. If `edge_type_groups` is still > 1, look at the report of the json keys that
-split (the warning names them) before anything else. With a weight function mapped to `:syn_weight`, an edge with
-`nsyns != 1` raises (it would be lost); `n_syns_` (trailing underscore, ignored by BMTK) != 1 is counted
-(`n_syns_not_one`) and warned.
+The import is described by `examples/glif_psc_import/small_nll.snn.yaml` (the sbatch passes it with `--descriptor`;
+`DESCRIPTOR` names another; schema and defaults in `docs/src/glif_import.md`, section "Import descriptor"). It holds the
+class merge (`L4_Exc`), the receptor / weight / delay rules, `ignore_weight_function` names, the spike formats
+(`lgn: sonata_spikes`, `bkg: bmtk_legacy_spikes`), `dt` and `neurons_per_thread`. Flags only override it
+(`--dt`, `--neurons-per-thread`, `--merge`, `--weight-function`, `--threads`, `--trial`); the old sbatch defaults for
+MERGE and WEIGHT_FUNCTIONS are gone (set them only to override). The schema is strict: a typo is an error.
+
+Synapse objects are split only by the columns of `group_by` (here `[model_template]`). The Allen builder columns
+`PSP_correction`, `PSP_lognorm_scale`, `PSP_lognorm_shape` are not listed: ignored, with one warning per edge
+population that names them (and `ignored_edge_type_columns` in the JSON). Expected: `edge_type_groups` = 1 and
+361 + 19 + 19 = 399 synapse objects. If the build says "the synaptic dynamics files differ beyond receptor_type but
+dynamics_params is not in group_by", add `dynamics_params` to `group_by` only if those differences matter. With
+`multiply_by_nsyns: false`, an edge with `nsyns != 1` raises (it would be lost); `n_syns_` (trailing underscore,
+ignored by BMTK) != 1 is counted (`n_syns_not_one`) and warned. Please report the object count, the warnings and
+`edge_type_groups` from the run.
 
 ## Threading
 
 `neurons_per_thread` defaults to 0 in SNNModels (threading off, `src/utils/threading.jl:11`): `-t 8` alone runs the
 serial loops, so 1 and 8 threads give the same time and the same spikes. The run script has `--neurons-per-thread auto|N`
-(sbatch `NPT`; default auto when threads > 1, = `set_optimal_neurons_per_thread!`, which times candidates 128..2048 and off)
+(sbatch `NPT`, else the descriptor's `simulation.neurons_per_thread`, else auto when threads > 1, = `set_optimal_neurons_per_thread!`, which times candidates 128..2048 and off)
 and records the request, the value used, `julia_threads` and the tuning table in the JSON. Even when on, the delivery stays serial for an object when its target has
 one chunk (`threading.jl:249-251`, `multi_receptor_synapse.jl:249-252`) or the spike operations of the step are below
 `SYN_MIN_OPS = 8000` (`threading.jl:225`, `multi_receptor_synapse.jl:251,404`), per object. On a 19-class fixture

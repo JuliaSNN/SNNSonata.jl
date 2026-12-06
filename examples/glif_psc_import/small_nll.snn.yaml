@@ -1,0 +1,42 @@
+# Import descriptor of the BMTK network small_nll (NEST glif_psc_double_alpha, 16,728 neurons).
+# Schema: documentation page "GLIF import". Strict: an unknown key is an error.
+#
+# Edge-type columns of the Allen builder that are NOT listed in group_by (PSP_correction, PSP_lognorm_scale,
+# PSP_lognorm_shape, ...) are metadata: they are ignored, with one warning that lists them. Expected on the real data:
+# 19 classes -> 361 (v1_to_v1) + 19 (lgn_to_v1) + 19 (bkg_to_v1) = 399 synapse objects.
+
+sonata_config: configs/config_bio_trained.json      # relative to this file; pass the run config on the command line instead
+
+nodes:
+  v1:
+    model: glif_psc_double_alpha
+    population_by: pop_name                          # one GLIF population per value of this node-type column
+    merge: {L4_Exc: [e4Nr5a1, e4Rorb, e4Scnn1a, e4other]}
+    parameters_from: dynamics_params
+    node_columns: [x, z]                             # must exist; used for the core selection of the analysis
+  lgn: {model: spike_source}
+  bkg: {model: spike_source}
+
+edges:
+  v1_to_v1: &glif_edges
+    synapse: double_alpha_current
+    receptor: {from: dynamics_params, key: receptor_type, base: 1}
+    weight: {column: syn_weight, per_edge_overrides_type: true, multiply_by_nsyns: false}
+    delay: {column: delay, rounding: nest_nearest}
+    group_by: [model_template]
+    ignore_weight_function: [weight_function_recurrent]
+  lgn_to_v1:
+    <<: *glif_edges
+    ignore_weight_function: [weight_function_lgn]
+    keep_multi_edges: true
+  bkg_to_v1:
+    <<: *glif_edges
+    ignore_weight_function: [weight_function_bkg]
+
+inputs:
+  lgn: {format: sonata_spikes}                       # /spikes/<population>/{node_ids,timestamps}
+  bkg: {format: bmtk_legacy_spikes}                  # /spikes/{gids,timestamps}
+
+simulation:
+  dt: 0.25
+  neurons_per_thread: auto                           # auto | integer; applied by the run script (SNNModels global)

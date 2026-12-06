@@ -25,6 +25,9 @@ import_bmtk_config
 SonataNetwork
 PointNeuronTemplate
 default_templates
+SnnDescriptor
+read_descriptor
+find_descriptor
 ```
 
 ## Exporting

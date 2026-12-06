@@ -305,7 +305,8 @@ end
     @test net.report["v1_to_v1"]["edge_type_groups"] == 1
     @test count(k -> startswith(String(k), "v1_to_v1"), keys(net.model.syn)) == 9
     @test length(net.model.syn) == 9 + 3 + 3
-    @test net.report["v1_to_v1"]["ignored_edge_type_columns"] == ["pop_descr"]
+    @test net.report["v1_to_v1"]["ignored_edge_type_columns"] ==
+          ["PSP_correction", "PSP_lognorm_scale", "PSP_lognorm_shape", "pop_descr"]
     # The per-edge delay and weight keys of the files do not change the result: same as the plain files.
     fx2 = write_glif_psc_network(mktempdir(); n_types = 6, classes = :by_base, variants = true)
     plain = glif_import(fx2, JSON.parsefile(fx2.variables))
@@ -589,4 +590,136 @@ end
     # t_ref that is not a multiple of dt: one warning that names NEST's rounding.
     @test_logs (:warn, r"ceil\(t_ref/dt\)") match_mode = :any import_bmtk_config(
         GLIF_FX.config; dt = 0.3, variables = GLIF_VARS)
+end
+
+# ---------------------------------------------------------------------------------------
+# Import descriptor (<circuit>.snn.yaml)
+# ---------------------------------------------------------------------------------------
+
+# Descriptor text of the fixture. `merge` is the nodes.v1.merge text, `bkg_multiply` the nsyns rule of bkg_to_v1.
+# YAML anchors and merge keys are used on purpose.
+function glif_descriptor_text(; group_by = "[model_template]", merge = "{}", bkg_multiply = true,
+                              bkg_format = "sonata_spikes", ignore_v1 = "[weight_function_recurrent]")
+    return """
+    nodes:
+      v1: {model: glif_psc_double_alpha, population_by: pop_name, merge: $merge, parameters_from: dynamics_params}
+      lgn: {model: spike_source}
+      bkg: {model: spike_source}
+    edges:
+      v1_to_v1: &glif_edges
+        synapse: double_alpha_current
+        receptor: {from: dynamics_params, key: receptor_type, base: 1}
+        weight: {column: syn_weight, per_edge_overrides_type: true, multiply_by_nsyns: false}
+        delay: {column: delay, rounding: nest_nearest}
+        group_by: $group_by
+        ignore_weight_function: $ignore_v1
+      lgn_to_v1: {<<: *glif_edges, ignore_weight_function: [], keep_multi_edges: true}
+      bkg_to_v1:
+        <<: *glif_edges
+        ignore_weight_function: []
+        weight: {column: syn_weight, multiply_by_nsyns: $bkg_multiply}
+    inputs:
+      lgn: {format: sonata_spikes}
+      bkg: {format: $bkg_format}
+    simulation: {dt: 0.5, neurons_per_thread: auto}
+    """
+end
+
+function glif_descriptor(dir; kwargs...)
+    path = joinpath(dir, "fixture.snn.yaml")
+    write(path, glif_descriptor_text(; kwargs...))
+    return path
+end
+
+@testset "descriptor: whitelist grouping, anchors, one object per pair" begin
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 6, classes = :by_base, variants = true, rich_synaptic = true)
+    vars = JSON.parsefile(fx.variables)
+    path = glif_descriptor(dir)
+    d = read_descriptor(path)
+    @test d.dt == 0.5 && d.neurons_per_thread === :auto
+    @test d.edges["lgn_to_v1"].keep_multi_edges && d.edges["lgn_to_v1"].group_by == ["model_template"]   # merge key
+    @test d.edges["bkg_to_v1"].multiply_by_nsyns && !d.edges["v1_to_v1"].multiply_by_nsyns
+    @test d.edges["lgn_to_v1"].weight_column == "syn_weight" && d.edges["lgn_to_v1"].receptor_base == 1
+
+    # No weight_functions keyword: the descriptor lists the function names. PSP_* columns differ in all 36 edge types.
+    circuit = read_circuit(fx.config; variables = vars)
+    logger = Test.TestLogger()
+    net = Base.CoreLogging.with_logger(logger) do
+        build_network(circuit; descriptor = path)
+    end
+    @test net.dt == 0.5                                           # simulation.dt of the descriptor
+    @test net.report["v1_to_v1"]["edge_type_groups"] == 1
+    @test length(net.model.syn) == 9 + 3 + 3
+    warned = [string(r.message) for r in logger.logs if r.level == Base.CoreLogging.Warn]
+    @test count(m -> occursin("PSP_correction, PSP_lognorm_scale, PSP_lognorm_shape, pop_descr", m) &&
+                     occursin("v1_to_v1", m), warned) == 1
+    @test !any(m -> occursin("no import descriptor", m), warned)
+    # The same synapses as the keyword path.
+    via_keywords = glif_import(fx, vars; dt = 0.5, weight_functions = Dict("weight_function_recurrent" => :syn_weight))
+    @test glif_synapse_list(net) == glif_synapse_list(via_keywords)
+    # Listing a column in group_by splits on it.
+    split = quiet(() -> build_network(circuit; descriptor = glif_descriptor(mktempdir(); group_by = "[model_template, PSP_correction]")))
+    @test split.report["v1_to_v1"]["edge_type_groups"] == 36
+    # A weight function that the descriptor does not list is an error that names the descriptor key.
+    @test throws_with(() -> quiet(() -> build_network(circuit; descriptor = glif_descriptor(mktempdir(); ignore_v1 = "[]"))),
+                      "ignore_weight_function")
+    # Without a descriptor the conservative default applies, with a warning.
+    logger = Test.TestLogger()
+    Base.CoreLogging.with_logger(logger) do
+        build_network(circuit; weight_functions = Dict("weight_function_recurrent" => :syn_weight))
+    end
+    @test any(r -> occursin("no import descriptor", string(r.message)), logger.logs)
+    # The dt keyword overrides the descriptor.
+    @test quiet(() -> build_network(circuit; descriptor = path, dt = 0.25)).dt == 0.25
+end
+
+@testset "descriptor: node merge, nsyns rule, input formats, find_descriptor" begin
+    dir = mktempdir()
+    fx = write_glif_psc_network(dir; n_types = 4, classes = :per_type, variants = true, n_v1 = 40)
+    vars = JSON.parsefile(fx.variables)
+    circuit = read_circuit(fx.config; variables = vars)
+    merged = quiet(() -> build_network(circuit; descriptor = glif_descriptor(mktempdir();
+                                       merge = "{A: [class100, class103]}", ignore_v1 = "[]")))
+    @test keys(merged.model.pop) == (:A, :bkg, :class101, :class102, :lgn)
+    # nsyns present in bkg while the rule does not multiply: error, not a silent loss.
+    @test throws_with(() -> quiet(() -> build_network(circuit; descriptor = glif_descriptor(mktempdir(); bkg_multiply = false,
+                                                                                            ignore_v1 = "[]"))), "nsyns")
+    # A spike file of the wrong format is refused.
+    @test throws_with(() -> quiet(() -> build_network(circuit; descriptor = glif_descriptor(mktempdir(); bkg_format = "bmtk_legacy_spikes",
+                                                                                            ignore_v1 = "[]"))), "legacy")
+    # An edge population missing from the descriptor, and a descriptor name that is not in the circuit.
+    text = replace(glif_descriptor_text(ignore_v1 = "[]"), "  bkg_to_v1:" => "  bkg_to_v1x:")
+    bad = joinpath(mktempdir(), "bad.snn.yaml")
+    write(bad, text)
+    @test throws_with(() -> quiet(() -> build_network(circuit; descriptor = bad)), "bkg_to_v1x")
+    # find_descriptor: <config without .json>.snn.yaml.
+    @test find_descriptor(fx.config) === nothing
+    alongside = replace(fx.config, r"\.json$" => ".snn.yaml")
+    write(alongside, glif_descriptor_text(ignore_v1 = "[]"))
+    @test find_descriptor(fx.config) == alongside
+    # read_spikes layout assertion.
+    spikes_file = joinpath(dir, "inputs", "lgn", "spikes.h5")
+    @test throws_with(() -> read_spikes(spikes_file; layout = :bmtk_legacy), "bmtk_legacy_spikes")
+    @test read_spikes(spikes_file; layout = :sonata)["lgn"] isa PopulationSpikes
+end
+
+@testset "descriptor: strict schema" begin
+    base = glif_descriptor_text()
+    parsed(text) = SNNSonata.parse_descriptor(SNNSonata.YAML.load(text))
+    @test parsed(base) isa SnnDescriptor
+    err(text, needle) = @test throws_with(() -> parsed(text), needle)
+    err(replace(base, "synapse: double_alpha_current" => "synapse: double_alpha_current\n    wieght_typo: 1"), "wieght_typo")
+    err(replace(base, r"\n *synapse: double_alpha_current" => ""), "synapse")                       # required key
+    err(replace(base, "multiply_by_nsyns: false" => "multiply_by_nsyns: maybe"), "multiply_by_nsyns")
+    err(replace(base, "model: spike_source" => "model: izhikevich"), "model")
+    err(replace(base, "rounding: nest_nearest" => "rounding: floor"), "rounding")
+    err(replace(base, "format: sonata_spikes" => "format: csv"), "format")
+    err(replace(base, "neurons_per_thread: auto" => "neurons_per_thread: many"), "neurons_per_thread")
+    err(replace(base, "keep_multi_edges: true" => "keep_multi_edges: false"), "keep_multi_edges")
+    err(replace(base, "base: 1" => "base: 2"), "base")
+    err("edges: 3", "edges")
+    err("nodes: {}", "edges")                                                                   # required top-level key
+    err(replace(base, "inputs:\n  lgn: {format: sonata_spikes}" => "inputs:\n  v1: {format: sonata_spikes}"), "spike_source")
+    @test throws_with(() -> read_descriptor(joinpath(mktempdir(), "missing.snn.yaml")), "not found")
 end

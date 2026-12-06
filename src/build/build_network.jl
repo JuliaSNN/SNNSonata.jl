@@ -82,8 +82,8 @@ end
 """
     build_network(circuit::SonataCircuit; templates = default_templates(), dt = nothing,
                   default_delay = 1.0, v_init = nothing, spikes = nothing,
-                  merge_classes = Dict(), class_column = "pop_name", weight_functions = Dict(),
-                  name = "sonata") -> SonataNetwork
+                  merge_classes = Dict(), class_column = nothing, weight_functions = Dict(),
+                  descriptor = nothing, name = "sonata") -> SonataNetwork
     build_network(config_path; kwargs...)
 
 Build an SNNModels model from a SONATA circuit: virtual populations become `Identity`
@@ -105,6 +105,11 @@ multi-receptor `SpikingSynapse`s onto a `DoubleAlphaCurrentSynapse` (see the doc
   the node-type column `class_column`; `merge_classes` maps labels to class names (for example
   `Dict("e4Rorb" => "L4_Exc", "e4Scnn1a" => "L4_Exc")`). Types of one class must share their port
   kinetics, model level flags and number of after-spike currents, else an `ArgumentError`.
+- `descriptor`: an [`SnnDescriptor`](@ref) or the path of a `.snn.yaml` file (see "GLIF import"): it gives the class
+  merge and column, the weight, delay and receptor rules, the edge-type columns that split synapse objects, the
+  spike-file formats and `dt`. `build_network(config_path)` reads `<config>.snn.yaml` next to the config when it
+  exists (`descriptor = nothing` to skip it). The keywords `merge_classes`, `class_column`, `weight_functions` and
+  `dt` override the descriptor. Without a descriptor the GLIF path uses a conservative default, with a warning.
 
 # Example
 ```jldoctest
@@ -126,18 +131,26 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
                        v_init::Union{Nothing,Real} = nothing,
                        spikes::Union{Nothing,AbstractDict} = nothing, name::AbstractString = "sonata",
                        merge_classes::AbstractDict = Dict{String,String}(),
-                       class_column::AbstractString = "pop_name",
-                       weight_functions::AbstractDict = Dict{String,Symbol}())
-    step = Float64(something(dt, _run_value(circuit, "dt"), 0.125))
+                       class_column::Union{Nothing,AbstractString} = nothing,
+                       weight_functions::AbstractDict = Dict{String,Symbol}(),
+                       descriptor::Union{Nothing,SnnDescriptor,AbstractString} = nothing)
+    descriptor = descriptor isa AbstractString ? read_descriptor(descriptor) : descriptor
+    descriptor === nothing || _check_descriptor(descriptor, circuit)
+    desc_merge, desc_column = descriptor === nothing ? (Dict{String,String}(), "pop_name") :
+                              _descriptor_node_options(descriptor)
+    merge_classes = merge!(desc_merge, Dict{String,String}(string(k) => string(v) for (k, v) in merge_classes))
+    class_column = something(class_column, desc_column)
+    rules = _GlifRules(descriptor, Dict{String,Symbol}(string(k) => Symbol(v) for (k, v) in weight_functions))
+    step = Float64(something(dt, descriptor === nothing ? nothing : descriptor.dt, _run_value(circuit, "dt"), 0.125))
     (isfinite(step) && step > 0) ||
         throw(ArgumentError("dt must be a positive finite number of ms, got $step"))
     (isfinite(default_delay) && default_delay >= 0) ||
         throw(ArgumentError("default_delay must be a finite number of ms >= 0, got $default_delay"))
 
     built = _build_populations(circuit, templates, step, _initial_potential(circuit, v_init);
-                               merge_classes, class_column, weight_functions)
-    synapses = _build_synapses(circuit, built, step, Float64(default_delay), weight_functions)
-    stimuli = _build_inputs(circuit, built, spikes)
+                               merge_classes, class_column, rules)
+    synapses = _build_synapses(circuit, built, step, Float64(default_delay), rules)
+    stimuli = _build_inputs(circuit, built, spikes, descriptor)
 
     # compose stores everything in one keyword namespace: a shared key would be lost.
     names = [collect(keys(built.populations)); collect(keys(synapses)); collect(keys(stimuli))]
@@ -153,7 +166,10 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
     return SonataNetwork(model, built.node_map, step, _run_value(circuit, "tstop"), built.stats)
 end
 
-build_network(config_path::AbstractString; kwargs...) = build_network(read_circuit(config_path); kwargs...)
+function build_network(config_path::AbstractString; descriptor = :auto, kwargs...)
+    descriptor === :auto && (descriptor = find_descriptor(config_path))
+    return build_network(read_circuit(config_path); descriptor, kwargs...)
+end
 
 # ---------------------------------------------------------------------------------------
 # Spikes of a built network

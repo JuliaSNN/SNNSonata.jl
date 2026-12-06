@@ -77,12 +77,13 @@ end
 # ---------------------------------------------------------------------------------------
 
 """
-    read_spikes(path; population = nothing) -> Dict{String,PopulationSpikes}
+    read_spikes(path; population = nothing, layout = :auto) -> Dict{String,PopulationSpikes}
 
 Read a SONATA spike file. The layout is detected: for a legacy BMTK file (`/spikes/gids` and `/spikes/timestamps`, no population
 subgroup, ms assumed) `population` names the
 population the ids belong to and is required; for a current-layout file it selects one
-population (an error if absent). Times in seconds are converted to ms.
+population (an error if absent). Times in seconds are converted to ms. `layout = :sonata` or `:bmtk_legacy`
+asserts the layout instead of detecting it (an error when the file has the other one).
 
 # Example
 ```jldoctest
@@ -97,11 +98,19 @@ read_spikes(path)["E"].timestamps
  2.0
 ```
 """
-function read_spikes(path::AbstractString; population::Union{Nothing,AbstractString} = nothing)
+function read_spikes(path::AbstractString; population::Union{Nothing,AbstractString} = nothing,
+                     layout::Symbol = :auto)
     isfile(path) || throw(ArgumentError("spike file not found: $path"))
+    layout in (:auto, :sonata, :bmtk_legacy) ||
+        throw(ArgumentError("layout must be :auto, :sonata or :bmtk_legacy, got :$layout"))
     return h5open(path, "r") do file
         spikes = _group(file, "spikes", path)
-        if haskey(spikes, "gids")
+        legacy = haskey(spikes, "gids")
+        layout == :sonata && legacy && throw(ArgumentError(
+            "$path: the file has the legacy BMTK layout /spikes/{gids,timestamps} but the format is sonata_spikes"))
+        layout == :bmtk_legacy && !legacy && throw(ArgumentError(
+            "$path: the file has no /spikes/gids but the format is bmtk_legacy_spikes"))
+        if legacy
             return _read_legacy_spikes(spikes, path, population)
         end
         # Two layouts are accepted (auto-detected): SONATA `/spikes/<pop>/{node_ids,timestamps}` and the
