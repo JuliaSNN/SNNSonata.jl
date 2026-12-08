@@ -1,0 +1,50 @@
+# Import descriptor of the BMTK network small_nll (NEST glif_psc_double_alpha, 16,728 neurons).
+# Schema: documentation page "GLIF import". Strict: an unknown key is an error.
+#
+# Everything that is specific to this dataset is here: class column and merge, the weight function names, the grouping of
+# edge types, the spike file formats, dt, and the analysed population with its core selection. Edge-type columns of the
+# Allen builder that are NOT listed in group_by (PSP_correction, PSP_lognorm_scale, PSP_lognorm_shape, ...) are metadata:
+# they are ignored, with one warning that lists them. Measured on the real data: 19 classes, 390 synapse objects
+# (352 v1_to_v1 + 19 lgn_to_v1 + 19 bkg_to_v1; 9 class pairs have no edges), 12,324,430 synapses.
+
+# sonata_config: <path to the BMTK run config>      # optional, relative to this file; the run config is usually given on the command line
+
+nodes:
+  v1:
+    model: glif_psc_double_alpha
+    population_by: pop_name                          # one GLIF population per value of this node-type column
+    merge: {L4_Exc: [e4Nr5a1, e4Rorb, e4Scnn1a, e4other]}
+    parameters_from: dynamics_params
+    refractory_rounding: round                       # default; "ceil" matches the NEST step count but was not closer to NEST over 10 trials (see docs)
+    node_columns: [x, z]                             # must exist; used for the core selection of the analysis
+  lgn: {model: spike_source}
+  bkg: {model: spike_source}
+
+edges:
+  v1_to_v1: &glif_edges
+    synapse: double_alpha_current
+    receptor: {from: dynamics_params, key: receptor_type, base: 1}
+    weight: {column: syn_weight, per_edge_overrides_type: true, multiply_by_nsyns: false}
+    delay: {column: delay, rounding: nest_nearest}
+    group_by: [model_template]
+    ignore_weight_function: [weight_function_recurrent]
+  lgn_to_v1:
+    <<: *glif_edges
+    ignore_weight_function: [weight_function_lgn]
+    keep_multi_edges: true
+  bkg_to_v1:
+    <<: *glif_edges
+    ignore_weight_function: [weight_function_bkg]
+
+inputs:
+  lgn: {format: sonata_spikes}                       # /spikes/<population>/{node_ids,timestamps}
+  bkg: {format: bmtk_legacy_spikes}                  # /spikes/{gids,timestamps}
+
+simulation:
+  dt: 0.25
+  neurons_per_thread: auto                           # auto | integer; applied by the run script (SNNModels global)
+
+analysis:                                            # read by the example scripts, ignored by the package
+  population: v1
+  core: {columns: [x, z], radius: 100.0}             # um: neurons with sqrt(x^2 + z^2) < 100 form the core (4090 neurons)
+  transient: 500.0                                   # ms dropped from the rates

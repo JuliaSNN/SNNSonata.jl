@@ -19,3 +19,5 @@ docs/site/
 *~
 .DS_Store
 .vscode/
+logs/
+small_nll_runs/

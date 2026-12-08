@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: >-
+  If you use SNNSonata.jl, please cite it as below, together with the SONATA format paper.
+title: SNNSonata.jl
+type: software
+authors:
+  - family-names: Quaresima
+    given-names: Alessio
+    email: alessio.quaresima@icm-institute.org
+    affiliation: Paris Brain Institute (ICM)
+version: 0.1.0
+license: MIT
+repository-code: https://github.com/JuliaSNN/SNNSonata.jl
+keywords:
+  - spiking neural networks
+  - SONATA
+  - network models
+  - Julia
+references:
+  - type: article
+    title: "The SONATA data format for efficient description of large-scale network models"
+    authors:
+      - family-names: Dai
+        given-names: Kael
+      - name: et al.
+    journal: PLoS Computational Biology
+    volume: 16
+    issue: 2
+    start: e1007696
+    year: 2020
+    doi: 10.1371/journal.pcbi.1007696
