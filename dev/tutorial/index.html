@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Tutorial · SNNSonata.jl</title><meta name="title" content="Tutorial · SNNSonata.jl"/><meta property="og:title" content="Tutorial · SNNSonata.jl"/><meta property="twitter:title" content="Tutorial · SNNSonata.jl"/><meta name="description" content="Documentation for SNNSonata.jl."/><meta property="og:description" content="Documentation for SNNSonata.jl."/><meta property="twitter:description" content="Documentation for SNNSonata.jl."/><script data-outdated-warner src="../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL=".."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../assets/documenter.js"></script><script src="../search_index.js"></script><script src="../siteinfo.js"></script><script src="../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../">SNNSonata.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../">Home</a></li><li class="is-active"><a class="tocitem" href>Tutorial</a><ul class="internal"><li><a class="tocitem" href="#From-SNNModels-to-SONATA-and-back"><span>From SNNModels to SONATA and back</span></a></li><li><a class="tocitem" href="#Importing-a-circuit-written-for-NEST"><span>Importing a circuit written for NEST</span></a></li></ul></li><li><a class="tocitem" href="../format/">Format conventions</a></li><li><a class="tocitem" href="../glif_import/">GLIF import from BMTK</a></li><li><a class="tocitem" href="../api/">API</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li class="is-active"><a href>Tutorial</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Tutorial</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaSNN/SNNSonata.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaSNN/SNNSonata.jl/blob/main/docs/src/tutorial.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Tutorial"><a class="docs-heading-anchor" href="#Tutorial">Tutorial</a><a id="Tutorial-1"></a><a class="docs-heading-anchor-permalink" href="#Tutorial" title="Permalink"></a></h1><h2 id="From-SNNModels-to-SONATA-and-back"><a class="docs-heading-anchor" href="#From-SNNModels-to-SONATA-and-back">From SNNModels to SONATA and back</a><a id="From-SNNModels-to-SONATA-and-back-1"></a><a class="docs-heading-anchor-permalink" href="#From-SNNModels-to-SONATA-and-back" title="Permalink"></a></h2><p>A network of 40 excitatory and 10 inhibitory <code>IF</code> neurons, driven by 20 relays that replay given spike times. Every component is one SNNModels object; the keys given to <code>compose</code> become the SONATA population names.</p><pre><code class="language-julia hljs">using SNNSonata, SNNModels
+using Distributions: Uniform
+using Random
+Random.seed!(1)
+
+E = IF(N = 40, name = &quot;E&quot;)
+I = IF(N = 10, name = &quot;I&quot;)
+V = Identity(N = 20, name = &quot;V&quot;)
+times = sort!(rand(Float32, 200) .* 200)
+input = SpikeTimeStimulusIdentity(V, :g; param = SpikeTimeParameter(times, rand(1:20, 200)))
+
+delays = Uniform(1.0, 3.0)
+EE = SpikingSynapse(E, E, :ge; conn = (p = 0.2, μ = 2.0), delay_dist = delays)
+EI = SpikingSynapse(E, I, :ge; conn = (p = 0.2, μ = 2.0), delay_dist = delays)
+IE = SpikingSynapse(I, E, :gi; conn = (p = 0.2, μ = 10.0), delay_dist = delays)
+VE = SpikingSynapse(V, E, :ge; conn = (p = 0.3, μ = 8.0), delay_dist = delays)
+model = compose(; E, I, V, EE, EI, IE, VE, input, silent = true)</code></pre><p><a href="../api/#SNNSonata.export_network"><code>export_network</code></a> writes the circuit and a simulation config into a directory and returns the path of the simulation config. <code>duration</code> and <code>dt</code> (ms) become <code>run.tstop</code> and <code>run.dt</code>.</p><pre><code class="language-julia hljs">dir = mktempdir()
+cfg = export_network(model, dir; duration = 200.0, dt = 0.1)
+for (root, _, files) in walkdir(dir), file in files
+    println(relpath(joinpath(root, file), dir))
+end</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">circuit_config.json
+node_sets.json
+simulation_config.json
+components/point_neuron_models/E.json
+components/point_neuron_models/I.json
+inputs/V_spikes.h5
+network/edge_types.csv
+network/edges.h5
+network/node_types.csv
+network/nodes.h5</code></pre><p><a href="../api/#SNNSonata.validate_sonata"><code>validate_sonata</code></a> checks the structure of every file the config references; an empty list means no problem was found.</p><pre><code class="language-julia hljs">validate_sonata(cfg)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">String[]</code></pre><p><a href="../api/#SNNSonata.build_network"><code>build_network</code></a> reads the directory back. The result holds the SNNModels model and, for each population, the SONATA node id of each neuron.</p><pre><code class="language-julia hljs">net = build_network(cfg)
+model2 = net.model
+model2.syn.EE.W == model.syn.EE.W &amp;&amp; model2.syn.EE.param.delaytime == model.syn.EE.param.delaytime</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">true</code></pre><p>Initial membrane potentials are random in SNNModels and are not part of the SONATA files: copy them to compare the two simulations spike by spike.</p><pre><code class="language-julia hljs">for key in (:E, :I)
+    model2.pop[key].v .= model.pop[key].v
+end
+monitor!(model.pop, [:fire])
+monitor!(model2.pop, [:fire])
+sim!(model, 200.0; dt = 0.1f0)
+sim!(model2, 200.0; dt = 0.1f0)
+SNNModels.spiketimes(model.pop.E) == SNNModels.spiketimes(model2.pop.E)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">true</code></pre><p><a href="../api/#SNNSonata.write_spikes"><code>write_spikes</code></a> writes the recorded spikes with SONATA node ids (<code>net.node_map</code>), and <a href="../api/#SNNSonata.read_spikes"><code>read_spikes</code></a> reads them back.</p><pre><code class="language-julia hljs">path = write_spikes(joinpath(dir, &quot;spikes.h5&quot;), net)
+read_spikes(path)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Dict{String, PopulationSpikes} with 3 entries:
+  &quot;V&quot; =&gt; PopulationSpikes(200 spikes, 20 nodes, sorting = by_time)
+  &quot;I&quot; =&gt; PopulationSpikes(450 spikes, 10 nodes, sorting = by_time)
+  &quot;E&quot; =&gt; PopulationSpikes(2212 spikes, 40 nodes, sorting = by_time)</code></pre><h2 id="Importing-a-circuit-written-for-NEST"><a class="docs-heading-anchor" href="#Importing-a-circuit-written-for-NEST">Importing a circuit written for NEST</a><a id="Importing-a-circuit-written-for-NEST-1"></a><a class="docs-heading-anchor-permalink" href="#Importing-a-circuit-written-for-NEST" title="Permalink"></a></h2><p>A SONATA circuit made for NEST names its neuron models in the node types table (<code>model_template = nest:iaf_psc_exp</code>) and stores their parameters in JSON files. The block below writes such a circuit by hand: one population <code>cortex</code> of 5 neurons, one population <code>input</code> of 2 virtual nodes, one edge population without delays, and a spike input.</p><pre><code class="language-julia hljs">using SNNSonata, HDF5, JSON
+
+dir = mktempdir()
+mkpath.(joinpath.(dir, [&quot;network&quot;, &quot;components/cells&quot;, &quot;inputs&quot;]))
+
+# Every SONATA HDF5 file carries the format magic number and version at its root.
+function root_attributes!(file)
+    attributes(file)[&quot;magic&quot;] = UInt32(0x0A7A)
+    attributes(file)[&quot;version&quot;] = UInt32[0, 1]
+end
+
+h5open(joinpath(dir, &quot;network&quot;, &quot;nodes.h5&quot;), &quot;w&quot;) do file
+    root_attributes!(file)
+    for (pop, n, type_id) in ((&quot;cortex&quot;, 5, 100), (&quot;input&quot;, 2, 200))
+        file[&quot;nodes/$pop/node_id&quot;] = collect(UInt64, 0:n-1)
+        file[&quot;nodes/$pop/node_type_id&quot;] = fill(UInt64(type_id), n)
+        file[&quot;nodes/$pop/node_group_id&quot;] = zeros(UInt32, n)
+        file[&quot;nodes/$pop/node_group_index&quot;] = collect(UInt64, 0:n-1)
+        create_group(file, &quot;nodes/$pop/0&quot;)
+    end
+end
+write(joinpath(dir, &quot;network&quot;, &quot;node_types.csv&quot;), &quot;&quot;&quot;
+node_type_id population model_type model_template dynamics_params
+100 cortex point_neuron nest:iaf_psc_exp exc.json
+200 input virtual NULL NULL
+&quot;&quot;&quot;)
+write(joinpath(dir, &quot;components&quot;, &quot;cells&quot;, &quot;exc.json&quot;),
+      JSON.json(Dict(&quot;C_m&quot; =&gt; 250.0, &quot;tau_m&quot; =&gt; 20.0, &quot;E_L&quot; =&gt; -70.0, &quot;V_th&quot; =&gt; -55.0,
+                     &quot;V_reset&quot; =&gt; -70.0, &quot;t_ref&quot; =&gt; 2.0, &quot;tau_syn_ex&quot; =&gt; 2.0)))
+
+h5open(joinpath(dir, &quot;network&quot;, &quot;edges.h5&quot;), &quot;w&quot;) do file
+    root_attributes!(file)
+    group = create_group(file, &quot;edges/input_to_cortex&quot;)
+    group[&quot;source_node_id&quot;] = UInt64[0, 0, 1, 1]
+    group[&quot;target_node_id&quot;] = UInt64[0, 1, 2, 3]
+    attributes(group[&quot;source_node_id&quot;])[&quot;node_population&quot;] = &quot;input&quot;
+    attributes(group[&quot;target_node_id&quot;])[&quot;node_population&quot;] = &quot;cortex&quot;
+    group[&quot;edge_type_id&quot;] = fill(UInt32(1), 4)
+    group[&quot;edge_group_id&quot;] = zeros(UInt16, 4)
+    group[&quot;edge_group_index&quot;] = collect(UInt32, 0:3)
+    group[&quot;0/syn_weight&quot;] = fill(800.0, 4)            # pA, NEST current-based weight
+end
+write(joinpath(dir, &quot;network&quot;, &quot;edge_types.csv&quot;), &quot;&quot;&quot;
+edge_type_id population model_template
+1 input_to_cortex static_synapse
+&quot;&quot;&quot;)
+
+write_spikes(joinpath(dir, &quot;inputs&quot;, &quot;input.h5&quot;),
+             Dict(&quot;input&quot; =&gt; PopulationSpikes([0, 1, 0], [10.0, 20.0, 30.0])))
+
+write(joinpath(dir, &quot;circuit_config.json&quot;), JSON.json(Dict(
+    &quot;components&quot; =&gt; Dict(&quot;point_neuron_models_dir&quot; =&gt; &quot;./components/cells&quot;),
+    &quot;networks&quot; =&gt; Dict(
+        &quot;nodes&quot; =&gt; [Dict(&quot;nodes_file&quot; =&gt; &quot;./network/nodes.h5&quot;,
+                         &quot;node_types_file&quot; =&gt; &quot;./network/node_types.csv&quot;)],
+        &quot;edges&quot; =&gt; [Dict(&quot;edges_file&quot; =&gt; &quot;./network/edges.h5&quot;,
+                         &quot;edge_types_file&quot; =&gt; &quot;./network/edge_types.csv&quot;)]),
+    &quot;target_simulator&quot; =&gt; &quot;NEST&quot;)))
+write(joinpath(dir, &quot;node_sets.json&quot;), JSON.json(Dict(&quot;input&quot; =&gt; Dict(&quot;population&quot; =&gt; &quot;input&quot;))))
+write(joinpath(dir, &quot;simulation_config.json&quot;), JSON.json(Dict(
+    &quot;network&quot; =&gt; &quot;./circuit_config.json&quot;,
+    &quot;run&quot; =&gt; Dict(&quot;tstop&quot; =&gt; 50.0, &quot;dt&quot; =&gt; 0.1),
+    &quot;node_sets_file&quot; =&gt; &quot;./node_sets.json&quot;,
+    &quot;inputs&quot; =&gt; Dict(&quot;stimulus&quot; =&gt; Dict(&quot;input_type&quot; =&gt; &quot;spikes&quot;, &quot;module&quot; =&gt; &quot;sonata&quot;,
+                                        &quot;input_file&quot; =&gt; &quot;./inputs/input.h5&quot;,
+                                        &quot;node_set&quot; =&gt; &quot;input&quot;)))))
+validate_sonata(joinpath(dir, &quot;simulation_config.json&quot;))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">String[]</code></pre><p><a href="../api/#SNNSonata.build_network"><code>build_network</code></a> maps <code>nest:iaf_psc_exp</code> onto an SNNModels <code>IF</code> population with a current synapse through the template of <a href="../api/#SNNSonata.default_templates"><code>default_templates</code></a>. It logs which template it used, and warns that the edges have no delay (<code>default_delay = 1.0</code> ms is used).</p><pre><code class="language-julia hljs">net = build_network(joinpath(dir, &quot;simulation_config.json&quot;))
+pop = net.model.pop.cortex
+(pop.param.C, pop.param.τm, pop.param.Vt, typeof(pop.synapse))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(250.0f0, 20.0f0, -55.0f0, SNNModels.CurrentSynapse{Float32})</code></pre><p>Templates are plain data: to import another NEST model, add a <a href="../api/#SNNSonata.PointNeuronTemplate"><code>PointNeuronTemplate</code></a> to the table and pass it with the <code>templates</code> keyword.</p><pre><code class="language-julia hljs">using SNNModels
+templates = default_templates()
+templates[&quot;nest:my_iaf&quot;] = PointNeuronTemplate(; synapse = CurrentSynapse,
+                                                 params = Dict(&quot;tau_m&quot; =&gt; (:neuron, :τm)))
+sort!(collect(keys(templates)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">5-element Vector{String}:
+ &quot;nest:iaf_psc_alpha&quot;
+ &quot;nest:iaf_psc_delta&quot;
+ &quot;nest:iaf_psc_exp&quot;
+ &quot;nest:my_iaf&quot;
+ &quot;nrn:IntFire1&quot;</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../">« Home</a><a class="docs-footer-nextpage" href="../format/">Format conventions »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 8 December 2026 14:16">Tuesday 8 December 2026</span>. Using Julia version 1.13.4.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
