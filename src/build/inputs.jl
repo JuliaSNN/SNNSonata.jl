@@ -108,8 +108,9 @@ function _spike_stimulus(circuit, built, popname, data::Vector{PopulationSpikes}
         neurons[k] = built.row_local[popname][row]
     end
 
-    # The keyword constructor does not sort: sort stably by time here.
+    # The keyword constructor does not sort: sort stably by time here. The times stay Float64, as in
+    # the SONATA file: Float32 is coarser than 0.1 ms beyond 2^20 ms (17 min).
     order = sortperm(times; alg = Base.Sort.DEFAULT_STABLE)
-    param = SpikeTimeParameter(; spiketimes = Float32.(times[order]), neurons = neurons[order])
+    param = SpikeTimeParameter(; spiketimes = Vector{Float64}(times[order]), neurons = neurons[order])
     return SpikeTimeStimulusIdentity(built.populations[Symbol(popname)], :g; param, name = String(key))
 end

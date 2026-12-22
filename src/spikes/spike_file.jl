@@ -247,17 +247,24 @@ end
 # Spikes recorded in an SNNModels model
 # ---------------------------------------------------------------------------------------
 
+# Spike trains (ms) of a population in the widest precision SNNModels records.
+_recorded_trains(pop) =
+    applicable(SNNModels.spiketimes, Float64, pop) ? SNNModels.spiketimes(Float64, pop) :
+    SNNModels.spiketimes(pop)
+
 # Populations record spikes only after `SNNModels.monitor!(pop, [:fire])`.
 _has_fire_record(pop) = hasproperty(pop, :records) && haskey(pop.records, :fire)
 
 """
     _recorded_spikes(pop, node_ids) -> PopulationSpikes
 
-Spikes recorded in `pop` (`SNNModels.spiketimes`), neuron `i` written as SONATA node
-`node_ids[i]`, times as Float64 (exact for the Float32 record).
+Spikes recorded in `pop`, neuron `i` written as SONATA node `node_ids[i]`, times as Float64. The
+times are read in `Float64` (`SNNModels.spiketimes(Float64, pop)`) when SNNModels offers it, and
+otherwise in its default precision (`Float32`, which is rounded to 0.25 ms at 2100 s and 8 ms at
+24 h).
 """
 function _recorded_spikes(pop, node_ids::AbstractVector{<:Integer})
-    trains = SNNModels.spiketimes(pop)
+    trains = _recorded_trains(pop)
     ids = Int[]
     times = Float64[]
     for (i, train) in enumerate(trains)

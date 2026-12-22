@@ -208,6 +208,25 @@ end
     @test net.model.stim.input_input.param.neurons == [2, 2]
 end
 
+@testset "spike input times far from 0 stay Float64" begin
+    # A SpikeTimeStimulus keeps a Float64 list only in SNNModels versions that record spikes in
+    # Float64 (those with `spiketimes(Float64, pop)`); older ones narrow it to Float32 when they
+    # build the stimulus, which is coarser than 0.1 ms beyond 2^20 ms.
+    keeps_float64 = hasmethod(SNNModels.spiketimes, Tuple{Type{Float64},SNNModels.Identity})
+    for offset_ms in (0.0, 6.0e5, 2.1e6, 8.64e7)
+        sim = write_small_circuit(mktempdir(); input_spikes = ([0, 1], [offset_ms + 0.3, offset_ms + 10.1]))
+        net = quiet_build(sim)
+        st = net.model.stim.input_spikes
+        expected = [offset_ms + 0.3, offset_ms + 10.1]
+        if keeps_float64
+            @test st.param.spiketimes isa Vector{Float64}
+            @test st.param.spiketimes ≈ expected atol = 1e-6
+        else
+            @test st.param.spiketimes ≈ expected atol = 8.0
+        end
+    end
+end
+
 @testset "user template and from a SonataCircuit" begin
     types = ["node_type_id population model_type model_template dynamics_params ei",
              "100 cortex point_neuron my:lif exc.json e",
