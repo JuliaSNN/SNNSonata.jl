@@ -18,6 +18,12 @@ end
 quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
 quiet_build(args...; kwargs...) = quiet(() -> build_network(args...; kwargs...))
 
+# Spike trains of a population as `write_spikes` reads them: Float64 when SNNModels records them in
+# Float64 (`spiketimes(Float64, pop)`), its default precision otherwise.
+recorded_trains(pop) =
+    hasmethod(SNNModels.spiketimes, Tuple{Type{Float64},typeof(pop)}) ?
+    SNNModels.spiketimes(Float64, pop) : SNNModels.spiketimes(pop)
+
 # Fixture generators (write SONATA files with HDF5.jl directly).
 include("fixtures/small_circuit.jl")
 include("fixtures/pointneurons300.jl")

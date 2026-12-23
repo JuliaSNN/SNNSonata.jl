@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Spike inputs keep their `Float64` times from the SONATA file (`SpikeTimeParameter` was built with `Float32` times, which are
+  coarser than 0.1 ms beyond 2^20 ms (1049 s): at 2100 s, 50 to 60 % of the times moved by more than half a step). Recorded spikes are
+  written from `SNNModels.spiketimes(Float64, pop)` when the installed SNNModels has it.
 - Generality: no package default names a dataset. `class_column` defaults to none (every node type is its own class; `merge_classes`
   needs a column), and `population_by` of the descriptor is optional. New optional `analysis:` block of the descriptor
   (`SnnDescriptor.analysis`: population, core selection by node columns and radius, transient) for the examples. Examples

@@ -116,7 +116,7 @@ end
     path = write_spikes(joinpath(dir, "output", "spikes.h5"), model)
     spikes = read_spikes(path)
     for key in keys(model.pop)
-        trains = SNNModels.spiketimes(model.pop[key])
+        trains = recorded_trains(model.pop[key])
         expected = sort!([(i - 1, Float64(t)) for i in eachindex(trains) for t in trains[i]])
         s = spikes[String(key)]
         @test sort!(collect(zip(s.node_ids, s.timestamps))) == expected

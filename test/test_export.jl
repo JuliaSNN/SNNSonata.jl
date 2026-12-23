@@ -235,7 +235,7 @@ end
     spikes = read_spikes(path)
     @test sort(collect(keys(spikes))) == ["E", "I", "V"]
     for key in ("E", "I", "V")
-        trains = SNNModels.spiketimes(model.pop[Symbol(key)])
+        trains = recorded_trains(model.pop[Symbol(key)])
         expected = sort!([(i - 1, Float64(t)) for i in eachindex(trains) for t in trains[i]])
         @test sort!(collect(zip(spikes[key].node_ids, spikes[key].timestamps))) == expected
         @test spikes[key].sorting == :by_time
@@ -258,7 +258,7 @@ end
     expected = Tuple{Int,Float64}[]
     for key in (:cortex_100, :cortex_101)
         ids = net.node_map[key][2]
-        trains = SNNModels.spiketimes(net.model.pop[key])
+        trains = recorded_trains(net.model.pop[key])
         append!(expected, [(ids[i], Float64(t)) for i in eachindex(trains) for t in trains[i]])
     end
     @test collect(zip(spikes["cortex"].node_ids, spikes["cortex"].timestamps)) == sort!(expected)

@@ -288,7 +288,7 @@ end
 @testset "exporter: populations" begin
     E = IF(N = 3, name = "E")
     for (pop, type_name) in ((AdEx(N = 3), "AdEx"),
-                             (Poisson(N = 3, param = PoissonParameter(10.0)), "Poisson"))
+                             (PoissonPopulation(N = 3, param = PoissonParameter(10.0)), "PoissonPopulation"))
         model = compose(; E, X = pop, silent = true)
         @test failed_export(model, "population X of type $type_name cannot be exported")
         @test failed_export(model, "IF and Identity")
