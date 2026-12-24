@@ -153,8 +153,11 @@ function _check_synapse_storage(syn, key)
     (length(syn.I) == nsyn && last(syn.colptr) == nsyn + 1) ||
         throw(ArgumentError("synapse $key: inconsistent CSC arrays"))
 
-    # An edge population without edges has no `syn_weight` dataset to read back, so an
-    # empty connection would export but not re-import.
+    bad = count(!isfinite, syn.W)
+    bad == 0 || throw(ArgumentError("synapse $key: $bad weights are NaN or infinite and cannot be exported"))
+
+    # An edge population without edges builds no synapse: the model would not re-import with
+    # the same components.
     nsyn > 0 || throw(ArgumentError(
         "synapse $key has no connections and cannot be exported: remove it from the model"))
 

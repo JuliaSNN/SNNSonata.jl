@@ -39,6 +39,9 @@ else `<edges>__<pre>__<post>__<receptor>`.
 - **Receptor**: the `snn_target` column (written by the exporter) names it. Without it,
   edges onto an `Identity` use `:g`; other edges use `:glu` for weights ≥ 0 and `:gaba` for
   negative weights, with the weight made positive (NEST current-based sign convention).
+- **Weights** are `syn_weight * nsyns`, as in BMTK PointNet: `nsyns`, the number of synapses of an
+  edge, is a dataset or a column of the edge types table, else 1. A `weight_function` of the edge type is
+  not evaluated, with a warning if it is not one of the built-in functions that give this product.
 - **Delays** (ms) are kept per synapse. SNNModels rounds each delay up to a whole number of
   time steps when it simulates; NEST rounds to the nearest step. Edges without a delay get
   `default_delay = 1.0` ms with a warning, except those exported from a delay-free SNNModels
@@ -46,6 +49,7 @@ else `<edges>__<pre>__<post>__<receptor>`.
 - **Self-connections** (source = target in one population) are dropped with a warning:
   SNNModels synapses cannot hold them.
 - **Multapses** (two edges between the same pair in one synapse) are an error.
+- An edge population without edges builds no synapse.
 - Only static synapses are built (`model_template` `static_synapse`, `nest:static_synapse`,
   `snn:SpikingSynapse` or none); other models, for example plastic ones, are an error.
 
@@ -53,7 +57,7 @@ else `<edges>__<pre>__<post>__<receptor>`.
 
 Spike inputs of the simulation config (`input_type = "spikes"`, module `sonata`, `h5` or
 `hdf5`) drive the `Identity` population of their node set through a
-`SpikeTimeStimulusIdentity`. An `Identity` neuron fires one time step after its input, and a
+`SpikeTimeStimulusIdentity`. Only the spikes of the nodes in the node set are delivered. An `Identity` neuron fires one time step after its input, and a
 spike at time t is delivered at the first step that ends at or after t: relayed spikes
 arrive about one step later than the input times. This latency is not compensated, so an
 exported network re-imports exactly.

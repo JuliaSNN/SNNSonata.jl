@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+Bug fixes.
+
+- A spike input delivers only the spikes of the nodes in its `node_set`. A set with `node_id` rules (or any rule that selects part of a
+  virtual population) delivered the spikes of the whole population. (changes results)
+- Edges onto IF populations: the weight is `syn_weight * nsyns`, as onto GLIF populations and in BMTK PointNet; `nsyns` was ignored
+  without a message. A `weight_function` that is not evaluated is named in a warning. (changes results for files with `nsyns` other than 1)
+- An edge population without edges builds no synapse; it was refused with a message about `syn_weight`.
+- `run.dt`, `run.tstop` and `conditions.v_init` of the simulation config that are not numbers are an error. They were replaced by the default
+  value without a message.
+- `export_network` refuses a synapse with `NaN` or infinite weights before writing any file.
+
+Other changes.
+
 - Spike inputs keep their `Float64` times from the SONATA file (`SpikeTimeParameter` was built with `Float32` times, which are
   coarser than 0.1 ms beyond 2^20 ms (1049 s): at 2100 s, 50 to 60 % of the times moved by more than half a step). Recorded spikes are
   written from `SNNModels.spiketimes(Float64, pop)` when the installed SNNModels has it.
