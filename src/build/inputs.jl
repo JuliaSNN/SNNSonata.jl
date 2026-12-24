@@ -5,8 +5,8 @@
 # Outputs: stimulus key => stimulus driving the `Identity` relay of each virtual population.
 #
 # Each virtual population gets at most one stimulus. Its spikes come from the `spikes`
-# keyword, else from every simulation input whose node set selects the population (several
-# inputs are concatenated). Spikes are delivered at the first step whose end is >= t and
+# keyword, else from every simulation input whose node set selects nodes of the population: the spikes
+# of the selected nodes, the other nodes of the file stay silent (several inputs are concatenated). Spikes are delivered at the first step whose end is >= t and
 # relayed by the `Identity` one step later: this latency is not compensated.
 
 # ---------------------------------------------------------------------------------------
@@ -58,7 +58,7 @@ function _config_spike_inputs(circuit, built, descriptor = nothing)
     for name in sort!(collect(keys(inputs)))
         entry = inputs[name]
         _check_spike_input(entry, name)
-        for popname in sort!(collect(keys(_resolve_node_set(circuit, entry["node_set"]))))
+        for (popname, selected) in sort!(collect(_resolve_node_set(circuit, entry["node_set"])); by = first)
             popname in built.virtual || throw(ArgumentError(
                 "input $name targets population $popname: spike inputs must target virtual populations"))
             # Legacy files need the population name; current files are filtered by it.
@@ -67,10 +67,19 @@ function _config_spike_inputs(circuit, built, descriptor = nothing)
             data = read_spikes(entry["input_file"]; population = popname, layout)[popname]
             names, spikes = get!(() -> (String[], PopulationSpikes[]), result, popname)
             push!(names, name)
-            push!(spikes, data)
+            push!(spikes, _spikes_of_nodes(data, selected, circuit.nodes[popname], name))
         end
     end
     return result
+end
+
+# The spikes of the `selected` node ids. A spike of a node that is not in the population is an error.
+function _spikes_of_nodes(data::PopulationSpikes, selected::Vector{Int}, pop, input)
+    unknown = setdiff(data.node_ids, pop.node_id)
+    isempty(unknown) || throw(ArgumentError("spike input $input: node id $(first(unknown)) is not in population $(pop.name)"))
+    length(selected) == length(pop.node_id) && return data
+    keep = in(Set(selected)).(data.node_ids)
+    return PopulationSpikes(data.node_ids[keep], data.timestamps[keep])
 end
 
 # Tier 1 knows spike inputs only; the input_type dispatch is where Tier 2 adds others.
