@@ -35,18 +35,22 @@ function _build_synapses(circuit, built, dt::Float64, default_delay::Float64,
     synapses = Dict{Symbol,Any}()
     for name in sort!(collect(keys(circuit.edges)))
         edges = circuit.edges[name]
+        if isempty(edges.source_node_id)
+            @info "edge population $name has no edges"
+            continue
+        end
         part = _targets_glif(built, edges) ?
                _build_glif_edge_population(circuit, edges, built, dt, default_delay, rules) :
-               _build_edge_population(circuit, edges, built, default_delay)
+               _build_edge_population(circuit, edges, built, default_delay, rules)
         merge!(synapses, part)
     end
     return synapses
 end
 
-function _build_edge_population(circuit, edges::EdgePopulation, built, default_delay)
+function _build_edge_population(circuit, edges::EdgePopulation, built, default_delay, rules)
     _check_edge_templates(edges)
     _warn_synaptic_dynamics(circuit, edges)
-    weights = _edge_weights(edges)
+    weights = _edge_weights(edges, rules)
     delays = _edge_delays(edges, default_delay)
 
     # SONATA ids -> (SNN key, local index) on both sides.
@@ -107,12 +111,18 @@ function _warn_synaptic_dynamics(circuit, edges::EdgePopulation)
     return nothing
 end
 
-function _edge_weights(edges::EdgePopulation)
+# Weight of every edge: `syn_weight * nsyns`, as BMTK PointNet and the GLIF path (`nsyns` is the number of synapses of
+# the edge: dataset or edge-type column, else 1).
+function _edge_weights(edges::EdgePopulation, rules)
     weights = _edge_float_attribute(edges, "syn_weight")
     weights === nothing && throw(ArgumentError("edge population $(edges.name) has no syn_weight"))
     all(isfinite, weights) ||
         throw(ArgumentError("edge population $(edges.name): non-finite syn_weight"))
-    return weights
+    # a descriptor gives the weight rule of the edge populations it lists
+    listed = rules.descriptor !== nothing && haskey(rules.descriptor.edges, edges.name)
+    modes = _weight_modes(edges, listed ? rules : _GlifRules(nothing, rules.weight_functions); unknown = :warn)
+    nsyns = _edge_number(edges, "nsyns"; default = 1.0, truncate = true)
+    return [_edge_weight_value(weights[e], nsyns, modes, edges, e) for e in eachindex(weights)]
 end
 
 # Delays in ms, or `nothing` for SNNModels synapses exported without delays
