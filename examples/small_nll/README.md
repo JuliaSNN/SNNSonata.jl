@@ -12,7 +12,6 @@ general; everything specific to this dataset is in `small_nll.snn.yaml` and in `
 |---|---|
 | `small_nll.snn.yaml` | Import descriptor: class column `pop_name` and the L4 merge, receptor / weight / delay rules, the three `weight_function_*` names, edge-type grouping, spike file formats, `dt`, and the `analysis:` block (population `v1`, core = sqrt(x^2 + z^2) < 100 um, 500 ms transient). |
 | `run.sbatch` | Slurm job of the ICM cluster: partition, memory, Julia depot, juliaup channel, proxy notes; runs `../run_import.jl` and, if NEST spikes are given, `../compare_rates.jl`. |
-| `HANDOFF.md` | The checklist written before the first run on the real data (what to run, what to report). |
 
 The generic scripts are `examples/run_import.jl` (import, run, timers, per-neuron rates) and `examples/compare_rates.jl`
 (Spearman of the per-neuron rates of the core neurons against a NEST spike file, and a per-class table).
@@ -25,8 +24,7 @@ The generic scripts are `examples/run_import.jl` (import, run, timers, per-neuro
   give them in a JSON file (`--vars`). The LGN spike file is in the SONATA layout (`/spikes/lgn/{node_ids,timestamps}`), the
   background file in the old BMTK layout (`/spikes/{gids,timestamps}`); the descriptor says which (`inputs:`).
 - For the comparison: the NEST spike file of the same trial (SONATA, `/spikes/v1/...`, node ids 0..16727).
-- SNNModels on the branch with `DoubleAlphaCurrentSynapse`, `Indexed` GLIF parameters and the multi-receptor
-  `SpikingSynapse` (`feat/glif-network-support`, or a release that contains it), Julia 1.12.
+- SNNModels 2.7.3 or later. Version 2.7.3 runs on Julia 1.12, version 2.8 needs Julia 1.13.4.
 
 ## Run locally
 

@@ -4,9 +4,7 @@
 point neurons of the model `nest:glif_psc_double_alpha` as one `GLIF` population per cell
 class (heterogeneous parameters), virtual spike sources (LGN, background) and edges as
 multi-receptor `SpikingSynapse`s with the BMTK weight convention and the NEST delay rounding.
-This page lists what the import does and what it does not. It needs the SNNModels branch
-with `DoubleAlphaCurrentSynapse`, `Indexed` GLIF parameters and the multi-receptor
-`SpikingSynapse` (SNNModels 2.4 line, `feat/glif-network-support`).
+This page lists what the import does and what it does not.
 
 ```julia-repl
 julia> net = import_bmtk_config("config.json"; dt = 0.25,
