@@ -55,25 +55,21 @@ end
 # Options from the simulation config
 # ---------------------------------------------------------------------------------------
 
-# `run.<key>` of the simulation config as Float64, or `nothing`.
-function _run_value(circuit, key)
+# Number `<section>.<key>` of the simulation config as Float64, or `nothing` if it is not there.
+function _config_number(circuit, section, key)
     circuit.simulation === nothing && return nothing
-    run = get(circuit.simulation, "run", nothing)
-    run isa AbstractDict || return nothing
-    value = get(run, key, nothing)
-    value isa Real || return nothing
+    entries = get(circuit.simulation, section, nothing)
+    entries isa AbstractDict || return nothing
+    value = get(entries, key, nothing)
+    value === nothing && return nothing
+    value isa Real && !(value isa Bool) ||
+        throw(ArgumentError("simulation config: $section.$key must be a number, got $(repr(value))"))
     return Float64(value)
 end
 
 # Initial potential: the keyword, else `conditions.v_init`, else none (SNNModels default).
-function _initial_potential(circuit, v_init)
-    v_init === nothing || return v_init
-    circuit.simulation === nothing && return nothing
-    conditions = get(circuit.simulation, "conditions", nothing)
-    conditions isa AbstractDict || return nothing
-    value = get(conditions, "v_init", nothing)
-    return value isa Real ? Float64(value) : nothing
-end
+_initial_potential(circuit, v_init) =
+    v_init === nothing ? _config_number(circuit, "conditions", "v_init") : v_init
 
 # ---------------------------------------------------------------------------------------
 # Entry points
@@ -144,7 +140,10 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
         "merge_classes needs class_column (the node-type column whose values are merged), " *
         "or population_by in the descriptor"))
     rules = _GlifRules(descriptor, Dict{String,Symbol}(string(k) => Symbol(v) for (k, v) in weight_functions))
-    step = Float64(something(dt, descriptor === nothing ? nothing : descriptor.dt, _run_value(circuit, "dt"), 0.125))
+    # keyword, else descriptor, else simulation config, else 0.125 ms
+    dt === nothing && descriptor !== nothing && (dt = descriptor.dt)
+    dt === nothing && (dt = _config_number(circuit, "run", "dt"))
+    step = Float64(something(dt, 0.125))
     (isfinite(step) && step > 0) ||
         throw(ArgumentError("dt must be a positive finite number of ms, got $step"))
     (isfinite(default_delay) && default_delay >= 0) ||
@@ -166,7 +165,7 @@ function build_network(circuit::SonataCircuit; templates::AbstractDict = default
     # Containers are passed as positional arguments: splatting thousands of components as
     # keywords would make Julia compile a method for a NamedTuple of that many fields.
     model = compose(built.populations, synapses, stimuli; name = String(name), silent = true)
-    return SonataNetwork(model, built.node_map, step, _run_value(circuit, "tstop"), built.stats)
+    return SonataNetwork(model, built.node_map, step, _config_number(circuit, "run", "tstop"), built.stats)
 end
 
 function build_network(config_path::AbstractString; descriptor = :auto, kwargs...)

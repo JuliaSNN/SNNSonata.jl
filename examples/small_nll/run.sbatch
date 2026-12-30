@@ -7,11 +7,9 @@
 # JULIA_CPU_TARGET times out, so only fetch there and warm (precompile) the depot on a compute node:
 #     module load proxy
 #     export JULIA_DEPOT_PATH=<shared depot, e.g. /network/iss/<lab>/users/$USER/.julia_snnsonata>
-#     export JULIAUP_CHANNEL=1.12                      # the cluster juliaup default is newer than the package supports
+#     export JULIAUP_CHANNEL=1.12                      # Julia of the measured runs (installs SNNModels 2.7.3)
 #     cd <SNNSonata checkout>
-#     julia --project=examples -e 'using Pkg; Pkg.develop([PackageSpec(path="."), PackageSpec(path="<SNNModels clone>")]); Pkg.instantiate()'     # without JULIA_CPU_TARGET
-#     (the SNNModels clone must be on branch feat/glif-network-support, or a release that contains it:
-#      DoubleAlphaCurrentSynapse, Indexed GLIF parameters and the multi-receptor SpikingSynapse.)
+#     julia --project=examples -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'     # without JULIA_CPU_TARGET
 #     srun -p compute -c 4 --mem=16G -t 00:30:00 julia --project=examples -e 'using Pkg; Pkg.precompile()'   # warm the depot on a compute node
 # The jobs do not load the proxy: they only read the depot and the network files.
 #

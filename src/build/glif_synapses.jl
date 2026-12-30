@@ -158,11 +158,12 @@ end
 # `syn_weight * nsyns`; `weight_functions` (name => symbol, opt-in) maps the names of other
 # functions: `:syn_weight` (the per-edge syn_weight alone, no nsyns factor, as the Allen
 # run_pointnet.py functions that just return it) or `:syn_weight_nsyns` (the product). A name that
-# is neither built in nor mapped is an error: nothing is accepted silently.
+# is neither built in nor mapped is an error: nothing is accepted silently. For IF targets it is a warning
+# (`unknown = :warn`): the function is not evaluated and the weight is the product.
 const _WEIGHT_FUNCTION_MODES = (:syn_weight, :syn_weight_nsyns)
 
 # edge type id => does the weight carry the nsyns factor?
-function _weight_modes(edges::EdgePopulation, rules::_GlifRules)
+function _weight_modes(edges::EdgePopulation, rules::_GlifRules; unknown = :error)
     weight_functions = rules.weight_functions
     er = _edge_rules(rules, edges.name)
     for (name, mode) in weight_functions
@@ -184,6 +185,11 @@ function _weight_modes(edges::EdgePopulation, rules::_GlifRules)
             modes[type_id] = er.multiply_by_nsyns
         elseif name === nothing || name in _BMTK_WEIGHT_FUNCTIONS
             modes[type_id] = true
+        elseif unknown === :warn
+            @warn "edge population $(edges.name), edge type $type_id: weight_function $(repr(name)) is not evaluated, the " *
+                  "weight is syn_weight * nsyns (built in: $(join(_BMTK_WEIGHT_FUNCTIONS, ", ")); see `weight_functions` " *
+                  "of build_network)"
+            modes[type_id] = true
         else
             throw(ArgumentError("edge population $(edges.name), edge type $type_id: weight_function " *
                                 "$(repr(name)) is not supported (built in: $(join(_BMTK_WEIGHT_FUNCTIONS, ", "))). " *
@@ -199,7 +205,10 @@ end
 # Weight of edge `e`: per-edge syn_weight (dataset) or the type column, times nsyns when the type's
 # weight function carries it.
 @inline function _edge_weight_value(weight, nsyns, modes, edges, e)
-    w = _edge_value(weight, edges, e)
+    return _edge_weight_value(_edge_value(weight, edges, e), nsyns, modes, edges, e)
+end
+
+@inline function _edge_weight_value(w::Float64, nsyns, modes, edges, e)
     n = _edge_value(nsyns, edges, e)
     modes[edges.edge_type_id[e]] && return w * n
     # The weight function ignores nsyns: a multiplicity other than 1 would be lost silently.

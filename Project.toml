@@ -1,6 +1,6 @@
 name = "SNNSonata"
 uuid = "c2857eda-91ff-4451-95a0-c7f278b29692"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Alessio Quaresima <alessio.quaresima@icm-institute.org>"]
 
 [deps]
@@ -20,7 +20,7 @@ JSON = "1"
 Printf = "1.11"
 Random = "1.11"
 Statistics = "1"
-SNNModels = "2.5"
+SNNModels = "2.7.3"
 SparseArrays = "1.11"
 YAML = "0.4"
 Test = "1.11"
