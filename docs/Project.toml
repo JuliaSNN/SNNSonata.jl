@@ -9,7 +9,7 @@ SNNSonata = "c2857eda-91ff-4451-95a0-c7f278b29692"
 [compat]
 Distributions = "0.25"
 Documenter = "1"
-HDF5 = "0.17"
+HDF5 = "0.17, 0.18"
 JSON = "1"
 SNNModels = "2.3"
 SNNSonata = "0.1"
